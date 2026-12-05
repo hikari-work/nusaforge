@@ -1,0 +1,766 @@
+#!/usr/bin/env bun
+import "dotenv/config";
+import * as readline from "node:readline";
+import { stdin as input, stdout as output } from "node:process";
+import { writeFileSync, readFileSync, mkdirSync } from "node:fs";
+import { Writable } from "node:stream";
+import { dirname } from "node:path";
+import chalk from "chalk";
+
+import { Agent, type ModelLevel } from "./agent";
+import { Config, loadConfig, configPath, configExists } from "./config";
+import { runSetup } from "./setup";
+import { listSkills, readSkill, createSkill } from "./skills";
+import { theme } from "./theme";
+import * as ui from "./ui";
+
+const screen = new ui.StickyScreen();
+ui.useScreen(screen);
+
+// Di layar tetap, console.log akan mendorong bar input: semua output UI diarahkan ke region atas.
+// readline menulis ke sink pembuangan, jadi kotak input sepenuhnya digambar oleh StickyScreen.
+const realLog = console.log.bind(console);
+const realError = console.error.bind(console);
+console.log = (...args: unknown[]) => screen.write(ui.format(args));
+console.error = (...args: unknown[]) =>
+  screen.isActive ? screen.write(ui.format(args)) : realError(...args);
+
+interface ParsedArgs {
+  command: "chat" | "run" | "info" | "setup";
+  model?: string;
+  baseUrl?: string;
+  level?: ModelLevel;
+  allowShell: boolean;
+  maxIterations?: number;
+  system?: string;
+  skill?: string[];
+  noSetup: boolean;
+  prompt: string[];
+}
+
+function requireValue(argv: string[], i: number, flag: string): string {
+  if (i + 1 >= argv.length) {
+    console.error(chalk.red(`error: ${flag} membutuhkan nilai`));
+    process.exit(1);
+  }
+  return argv[i + 1];
+}
+
+function parseArgs(argv: string[]): ParsedArgs {
+  const out: ParsedArgs = {
+    command: "chat",
+    allowShell: false,
+    noSetup: false,
+    prompt: [],
+  };
+  let commandExplicit = false;
+  let stopFlags = false;
+
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (!stopFlags && a === "--") {
+      stopFlags = true;
+      continue;
+    }
+    if (!stopFlags) {
+      switch (a) {
+        case "--model":
+          out.model = requireValue(argv, i++, a);
+          continue;
+        case "--level": {
+          const v = requireValue(argv, i++, a).toLowerCase();
+          if (v !== "low" && v !== "high") {
+            console.error(chalk.red("error: --level harus low atau high"));
+            process.exit(1);
+          }
+          out.level = v;
+          continue;
+        }
+        case "--skill": {
+          (out.skill ??= []).push(requireValue(argv, i++, a));
+          continue;
+        }
+        case "--base-url":
+          out.baseUrl = requireValue(argv, i++, a);
+          continue;
+        case "--system":
+          out.system = requireValue(argv, i++, a);
+          continue;
+        case "--allow-shell":
+          out.allowShell = true;
+          continue;
+        case "--max-iterations": {
+          const v = Number(requireValue(argv, i++, a));
+          if (!Number.isFinite(v) || v < 1) {
+            console.error(chalk.red("error: --max-iterations harus angka >= 1"));
+            process.exit(1);
+          }
+          out.maxIterations = Math.floor(v);
+          continue;
+        }
+        case "--no-setup":
+          out.noSetup = true;
+          continue;
+        case "--version":
+        case "-v":
+          console.log(`nusa-forge v${ui.VERSION}`);
+          process.exit(0);
+        case "--help":
+        case "-h":
+          printUsage();
+          process.exit(0);
+      }
+      if (a.startsWith("-")) {
+        console.error(chalk.red(`error: unknown option ${a}`));
+        process.exit(1);
+      }
+    }
+
+    if (
+      !commandExplicit &&
+      out.prompt.length === 0 &&
+      (a === "chat" || a === "run" || a === "info" || a === "setup")
+    ) {
+      out.command = a;
+      commandExplicit = true;
+    } else {
+      out.prompt.push(a);
+    }
+  }
+  return out;
+}
+
+function printUsage(): void {
+  console.log(`
+${chalk.bold("nusa-forge")} ${chalk.dim("forge your AI agent, Nusantara style")}
+
+${chalk.bold("Usage:")}
+  nusa-forge [command] [options] [prompt...]
+
+${chalk.bold("Commands:")}
+  chat               interactive chat (default)
+  run <prompt>       one-shot prompt
+  setup              jalankan wizard konfigurasi
+  info               show effective config
+
+${chalk.bold("Options:")}
+  --model <name>         override model
+  --level <low|high>     low = jawab langsung tanpa tool, high = agent penuh
+  --skill <name>         muat skill dari skills/<name>/SKILL.md (bisa diulang)
+  --base-url <url>       override endpoint
+  --system <text>        set system prompt
+  --allow-shell          enable shell tool
+  --max-iterations <n>   max tool steps per turn (default 25)
+  --no-setup             jangan auto-jalankan wizard
+  -v, --version          print version
+  -h, --help             print this help
+`);
+}
+
+function cmdInfo(cfg: Config): void {
+  const body = [
+    `${chalk.dim("config".padEnd(10))} ${chalk.dim(configPath())}`,
+    `${chalk.dim("exists".padEnd(10))} ${configExists() ? chalk.green.bold("yes") : chalk.red("no")}`,
+    `${chalk.dim("provider".padEnd(10))} ${chalk.cyan.bold(ui.detectProvider(cfg.baseUrl))}`,
+    `${chalk.dim("model".padEnd(10))} ${theme.gold(cfg.model)}`,
+    `${chalk.dim("level".padEnd(10))} ${theme.accent(cfg.modelLevel.toUpperCase())}`,
+    `${chalk.dim("api key".padEnd(10))} ${
+      cfg.apiKey ? chalk.green.bold("<set>") : chalk.red("<unset>")
+    }`,
+    `${chalk.dim("shell".padEnd(10))} ${
+      cfg.allowShell ? chalk.green.bold("● enabled") : chalk.dim("○ disabled")
+    }`,
+  ];
+  console.log(
+    ui.box(body, {
+      title: theme.title("◆ Nusa Forge"),
+      color: theme.border,
+    })
+  );
+}
+
+const SLASH_COMMANDS = [
+  "/help",
+  "/status",
+  "/limits",
+  "/limit",
+  "/usage",
+  "/compact",
+  "/model",
+  "/level",
+  "/skill",
+  "/skills",
+  "/system",
+  "/shell",
+  "/tools",
+  "/history",
+  "/clear",
+  "/save",
+  "/setup",
+  "/exit",
+  "/quit",
+] as const;
+
+function slashCompleter(line: string): [string[], string] {
+  const trimmed = line.trimStart();
+  if (!trimmed.startsWith("/")) return [[], line];
+  const hits = SLASH_COMMANDS.filter((c) => c.startsWith(trimmed.toLowerCase()));
+  return [hits.length > 0 ? hits : [...SLASH_COMMANDS], trimmed];
+}
+
+function levenshtein(a: string, b: string): number {
+  const dp = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
+  for (let i = 0; i <= a.length; i++) dp[i][0] = i;
+  for (let j = 0; j <= b.length; j++) dp[0][j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+    }
+  }
+  return dp[a.length][b.length];
+}
+
+function suggestSlash(cmd: string): string | undefined {
+  let best: string | undefined;
+  let bestDist = 3;
+  for (const c of SLASH_COMMANDS) {
+    const d = levenshtein(cmd, c);
+    if (d < bestDist) {
+      bestDist = d;
+      best = c;
+    }
+  }
+  return best;
+}
+
+async function runTurn(agent: Agent, text: string): Promise<void> {
+  const sp = ui.spinner("thinking…");
+  try {
+    const out = await agent.run(text, (logLine) => sp.log(logLine));
+    sp.stop();
+    ui.printResponse(agent, out);
+  } catch (e: any) {
+    sp.stop();
+    console.error(`\n${chalk.red("✗ error:")} ${e.message}\n`);
+  }
+}
+
+/** Kotak input yang digambar StickyScreen; kursor dihitung dalam koordinat layar */
+interface InputBox {
+  lines: string[];
+  cursorLine: number;
+  cursorCol: number;
+}
+
+/** Bungkus teks per lebar kolom, aman untuk karakter lebar dan emoji */
+function wrapInput(text: string, width: number): string[] {
+  const out: string[] = [];
+  let line = "";
+  let used = 0;
+  for (const ch of text) {
+    const cw = ui.displayWidth(ch);
+    if (used + cw > width) {
+      out.push(line);
+      line = ch;
+      used = cw;
+    } else {
+      line += ch;
+      used += cw;
+    }
+  }
+  out.push(line);
+  return out;
+}
+
+function inputBox(text: string, cursor = text.length, hint?: string): InputBox {
+  const rows = process.stdout.rows ?? 24;
+  const prefixW = 2; // "❯ " atau "  "
+  const innerW = Math.max(10, ui.termWidth() - 4);
+  const textW = innerW - prefixW - 2;
+
+  const wrapped = wrapInput(text, textW);
+  let lineIdx = 0;
+  let rest = Math.max(0, Math.min(cursor, text.length));
+  while (lineIdx < wrapped.length - 1 && rest > wrapped[lineIdx].length) {
+    rest -= wrapped[lineIdx].length;
+    lineIdx++;
+  }
+  const colInLine = ui.displayWidth(wrapped[lineIdx].slice(0, rest));
+
+  const maxLines = Math.max(1, rows - 6);
+  const start = Math.max(0, lineIdx - (maxLines - 1));
+  const visible = wrapped.slice(start, start + maxLines);
+
+  const body = visible.map((part, i) => {
+    const prefix = start + i === 0 ? `${theme.brand("❯")} ` : "  ";
+    const pad = " ".repeat(Math.max(0, textW - ui.displayWidth(part)));
+    return `${chalk.dim("│")} ${prefix}${chalk.white(part)}${pad} ${chalk.dim("│")}`;
+  });
+
+  const lines = [`${chalk.dim("╭")}${chalk.dim("─".repeat(innerW))}${chalk.dim("╮")}`];
+  lines.push(...body);
+  if (hint) {
+    const h = hint.length > innerW - 2 ? hint.slice(0, innerW - 3) + "…" : hint;
+    const pad = " ".repeat(Math.max(0, innerW - 1 - ui.displayWidth(h)));
+    lines.push(`${chalk.dim("│")} ${chalk.dim(h)}${pad}${chalk.dim("│")}`);
+  }
+  lines.push(`${chalk.dim("╰")}${chalk.dim("─".repeat(innerW))}${chalk.dim("╯")}`);
+
+  return { lines, cursorLine: 1 + (lineIdx - start), cursorCol: prefixW + 2 + colInLine };
+}
+
+function drawInput(agent: Agent, text: string, cursor: number): void {
+  const box = inputBox(text, cursor, ui.inputHint(agent));
+  screen.paint([ui.makeStatusBar(agent), ...box.lines], 1 + box.cursorLine, box.cursorCol);
+}
+
+/** Kotak pesan user di riwayat chat, gayanya mengikuti kotak input */
+function userBox(text: string): string {
+  const inner = Math.max(10, ui.termWidth() - 8);
+  const lines = text
+    .split(/\r?\n/)
+    .flatMap((l) => wrapInput(l, inner))
+    .map((l) => theme.text(l));
+  return ui.box(lines, {
+    title: `${theme.brand("❯")} ${theme.muted("you")}`,
+    color: theme.border,
+    width: inner,
+  });
+}
+
+type SlashResult = "continue" | "exit" | "restart";
+
+async function chatLoop(agent: Agent, cfg: Config, pendingPrompt?: string | null): Promise<"exit" | "restart"> {
+  if (!input.isTTY) {
+    const rl = readline.createInterface({ input, output });
+    ui.printBanner(cfg, agent);
+    const feed = async (line: string): Promise<SlashResult> => {
+      if (line.startsWith("/")) return handleSlash(line, agent, cfg);
+      await runTurn(agent, line);
+      return "continue";
+    };
+    if (pendingPrompt) {
+      const r = await feed(pendingPrompt);
+      if (r === "exit" || r === "restart") return r;
+    }
+    for await (const raw of rl) {
+      const line = raw.trim();
+      if (!line) continue;
+      const result = await feed(line);
+      if (result === "exit" || result === "restart") return result;
+    }
+    return "exit";
+  }
+
+  // readline menangani editing/history, tapi tulisannya dibuang: layar digambar sendiri lewat paint()
+  const sink = new Writable({
+    write(_chunk, _enc, cb) {
+      cb();
+    },
+  });
+  const rl = readline.createInterface({ input, output: sink, terminal: true, completer: slashCompleter });
+
+  const redraw = () => drawInput(agent, rl.line, rl.cursor);
+  // resize: gambar ulang kotak dengan lebar/tinggi baru
+  screen.onLayout = redraw;
+
+  // Interface tidak punya event keypress: pakai decoder readline di stdin agar kotak ikut ter-update saat mengetik
+  readline.emitKeypressEvents(input, rl);
+  input.on("keypress", redraw);
+  rl.on("SIGINT", () => {
+    if (rl.line) {
+      rl.write(null, { ctrl: true, name: "u" });
+      redraw();
+      return;
+    }
+    screen.leave();
+    realLog(chalk.dim("bye 👋"));
+    rl.close();
+    process.exit(0);
+  });
+
+  try {
+    if (!screen.isActive) screen.enter();
+    ui.printBanner(cfg, agent);
+    if (pendingPrompt) {
+      console.log(userBox(pendingPrompt));
+      await runTurn(agent, pendingPrompt);
+    }
+    redraw();
+
+    for await (const raw of rl) {
+      const line = raw.trim();
+      if (line) {
+        console.log(userBox(line));
+        if (line.startsWith("/")) {
+          const result = await handleSlash(line, agent, cfg);
+          if (result === "exit" || result === "restart") {
+            screen.leave();
+            return result;
+          }
+        } else {
+          await runTurn(agent, line);
+        }
+      }
+      redraw();
+    }
+    screen.leave();
+    return "exit";
+  } finally {
+    input.off("keypress", redraw);
+    rl.close();
+  }
+}
+
+function formatTranscriptMarkdown(agent: Agent): string {
+  const lines = [`# Nusa Forge Transcript (${agent.getModel()})`, ""];
+  for (const m of agent.messagesList()) {
+    const label = m.role.toUpperCase();
+    lines.push(`## ${label}`, "");
+    if (m.content) lines.push(m.content, "");
+    if (m.tool_calls?.length) {
+      lines.push("```json", JSON.stringify(m.tool_calls, null, 2), "```", "");
+    }
+  }
+  return lines.join("\n");
+}
+
+async function handleSlash(line: string, agent: Agent, cfg: Config): Promise<SlashResult> {
+  const match = line.match(/^(\S+)(?:\s+([\s\S]*))?$/);
+  const cmd = (match?.[1] ?? line).toLowerCase();
+  const arg = (match?.[2] ?? "").trim();
+
+  switch (cmd) {
+    case "/help":
+    case "/?":
+      ui.printHelp();
+      return "continue";
+
+    case "/exit":
+    case "/quit":
+    case "/q":
+      console.log(chalk.dim("bye 👋"));
+      return "exit";
+
+    case "/status":
+      ui.printStatus(agent, cfg);
+      return "continue";
+
+    case "/limits":
+      ui.printLimits(agent, cfg);
+      return "continue";
+
+    case "/limit": {
+      const [kind, val] = arg.split(/\s+/);
+      if (!kind || !val) {
+        console.log(
+          chalk.yellow("pakai: /limit context <tok> | /limit tokens <budget|off> | /limit iter <n>")
+        );
+        return "continue";
+      }
+      const k = kind.toLowerCase();
+      if (val.toLowerCase() === "off" || val === "0") {
+        if (k === "tokens" || k === "budget") {
+          agent.setTokenBudget(undefined);
+          console.log(chalk.green("✓") + " session token budget: unlimited");
+        } else if (k === "context" || k === "ctx") {
+          agent.setContextLimit(undefined);
+          console.log(chalk.green("✓") + ` context limit kembali ke auto (${ui.fmtNum(agent.getContextLimit())})`);
+        } else {
+          console.log(chalk.yellow("jenis limit tidak dikenal"));
+        }
+        return "continue";
+      }
+      const n = Number(val);
+      if (!Number.isFinite(n) || n < 1) {
+        console.log(chalk.yellow("nilai harus angka positif"));
+        return "continue";
+      }
+      if (k === "context" || k === "ctx") {
+        agent.setContextLimit(Math.floor(n));
+        console.log(`${chalk.green("✓")} context limit → ${chalk.cyan(ui.fmtNum(agent.getContextLimit()))} tok`);
+      } else if (k === "tokens" || k === "budget") {
+        agent.setTokenBudget(Math.floor(n));
+        console.log(`${chalk.green("✓")} session token budget → ${theme.gold(ui.fmtNum(Math.floor(n)))} tok`);
+      } else if (k === "iter" || k === "iterations") {
+        agent.setMaxIterations(Math.floor(n));
+        console.log(`${chalk.green("✓")} max iterations → ${chalk.cyan(agent.getMaxIterations())}`);
+      } else {
+        console.log(chalk.yellow("pakai: /limit context <tok> | /limit tokens <budget|off> | /limit iter <n>"));
+      }
+      return "continue";
+    }
+
+    case "/usage":
+      if (arg.toLowerCase() === "reset") {
+        agent.resetUsage();
+        console.log(chalk.dim("✓ statistik usage di-reset"));
+      } else {
+        ui.printUsage(agent);
+      }
+      return "continue";
+
+    case "/compact": {
+      const n = arg ? Number(arg) : 3;
+      if (!Number.isFinite(n) || n < 1) {
+        console.log(chalk.yellow("pakai: /compact [jumlah_turn] (contoh: /compact 3)"));
+        return "continue";
+      }
+      const { removed, kept } = agent.compactHistory(Math.floor(n));
+      console.log(
+        removed > 0
+          ? `${chalk.green("✓")} history dipadatkan: ${removed} pesan dihapus, ${kept} pesan tersisa`
+          : chalk.dim("✓ history sudah ringkas")
+      );
+      return "continue";
+    }
+
+    case "/clear":
+      agent.clearHistory();
+      console.log(chalk.dim("✓ history dibersihkan"));
+      return "continue";
+
+    case "/model":
+      if (!arg) {
+        console.log(`model: ${theme.gold(agent.getModel())} · level: ${theme.accent(agent.getModelLevel())}`);
+      } else if (arg === "low" || arg === "high") {
+        agent.setModelLevel(arg);
+        console.log(`level → ${theme.accent(arg)}`);
+      } else if (arg.startsWith("low ") || arg.startsWith("high ")) {
+        const [lvl, ...rest] = arg.split(/\s+/);
+        agent.setModelLevel(lvl as ModelLevel);
+        agent.setModel(rest.join(" "));
+        console.log(`model → ${theme.gold(agent.getModel())} · level ${theme.accent(lvl)}`);
+      } else {
+        agent.setModel(arg);
+        console.log(`model → ${theme.gold(arg)}`);
+      }
+      return "continue";
+
+    case "/level":
+      if (!arg) {
+        console.log(`level: ${theme.accent(agent.getModelLevel())} ${chalk.dim("(low|high)")}`);
+      } else if (arg === "low" || arg === "high") {
+        agent.setModelLevel(arg);
+        console.log(`${chalk.green("✓")} level → ${theme.accent(arg)}`);
+      } else {
+        console.log(chalk.yellow("pakai: /level low|high"));
+      }
+      return "continue";
+
+    case "/skill":
+    case "/skills": {
+      const found = listSkills(process.cwd());
+      const active = new Set(agent.skillNames());
+      if (!arg) {
+        if (found.length === 0) {
+          console.log(chalk.dim("belum ada skill. Buat dengan: /skill add <nama>"));
+          return "continue";
+        }
+        const body = found.map(
+          (s) =>
+            `${active.has(s.name) ? chalk.green("●") : chalk.dim("○")} ${chalk.cyan.bold(s.name.padEnd(18))}${chalk.dim(s.description)}`
+        );
+        console.log(ui.box(body, { title: theme.title("◆ Skills"), fullWidth: true, color: theme.border }));
+        console.log(chalk.dim("  /skill <nama> untuk muat · /skills reload · /skill add <nama>"));
+        return "continue";
+      }
+      if (arg === "reload") {
+        for (const name of found.map((s) => s.name)) {
+          const skill = readSkill(process.cwd(), name);
+          if (skill) agent.addSkill(skill.name, readFileSync(skill.file, "utf8"));
+        }
+        console.log(`${chalk.green("✓")} ${found.length} skill dimuat`);
+        return "continue";
+      }
+      if (arg.startsWith("add ")) {
+        const name = arg.slice(4).trim();
+        try {
+          const created = createSkill(process.cwd(), name);
+          console.log(`${chalk.green("✓")} skill dibuat → ${chalk.cyan(created.file)}`);
+          console.log(chalk.dim("  edit file itu, lalu /skill " + name));
+        } catch (e: any) {
+          console.log(`${chalk.red("error:")} ${e.message}`);
+        }
+        return "continue";
+      }
+      const skill = readSkill(process.cwd(), arg);
+      if (!skill) {
+        console.log(chalk.yellow(`skill '${arg}' tidak ditemukan. Lihat /skills`));
+        return "continue";
+      }
+      const added = agent.addSkill(skill.name, readFileSync(skill.file, "utf8"));
+      console.log(
+        added
+          ? `${chalk.green("✓")} skill ${chalk.cyan(skill.name)} dimuat ke system prompt`
+          : chalk.dim(`skill ${skill.name} sudah dimuat`)
+      );
+      return "continue";
+    }
+
+    case "/system":
+      if (!arg) {
+        const s = agent.systemPrompt();
+        console.log(s ? `system: ${chalk.dim(s)}` : "(system prompt kosong)");
+      } else {
+        agent.setSystemPrompt(arg);
+        console.log(chalk.green("✓") + " system prompt diperbarui");
+      }
+      return "continue";
+
+    case "/shell": {
+      const sub = arg.toLowerCase();
+      if (!sub) {
+        console.log(
+          `shell: ${agent.allowShell() ? chalk.green.bold("● enabled") : chalk.dim("○ disabled")}`
+        );
+      } else if (sub === "on" || sub === "enable" || sub === "1") {
+        agent.setAllowShell(true);
+        console.log(`${chalk.green("✓")} shell tool ${chalk.green.bold("enabled")}`);
+      } else if (sub === "off" || sub === "disable" || sub === "0") {
+        agent.setAllowShell(false);
+        console.log(`${chalk.green("✓")} shell tool ${chalk.dim("disabled")}`);
+      } else {
+        console.log(chalk.yellow("pakai: /shell on | /shell off"));
+      }
+      return "continue";
+    }
+
+    case "/tools":
+      ui.printTools(agent);
+      return "continue";
+
+    case "/history":
+      ui.printHistory(agent);
+      return "continue";
+
+    case "/save": {
+      const file = arg || "transcript.json";
+      try {
+        mkdirSync(dirname(file), { recursive: true });
+        const content = file.toLowerCase().endsWith(".md")
+          ? formatTranscriptMarkdown(agent)
+          : JSON.stringify(agent.messagesList(), null, 2);
+        writeFileSync(file, content, "utf8");
+        console.log(`${chalk.green("✓")} saved → ${chalk.cyan(file)}`);
+      } catch (e: any) {
+        console.error(`${chalk.red("error:")} gagal simpan ${file}: ${e.message}`);
+      }
+      return "continue";
+    }
+
+    case "/setup":
+      return "restart";
+
+    default: {
+      const hint = suggestSlash(cmd);
+      const suggestMsg = hint ? ` (mungkin ${chalk.cyan(hint)}?)` : "";
+      console.log(
+        `${chalk.yellow("⚠")} unknown command ${chalk.red(cmd)}${suggestMsg} ${chalk.dim("·")} coba ${chalk.cyan("/help")}`
+      );
+      return "continue";
+    }
+  }
+}
+
+function applyCliOverrides(cfg: Config, args: ParsedArgs): Config {
+  if (args.model) cfg.model = args.model;
+  if (args.level) cfg.modelLevel = args.level;
+  if (args.baseUrl) cfg.baseUrl = args.baseUrl;
+  if (args.allowShell) cfg.allowShell = true;
+  if (args.maxIterations) cfg.maxIterations = args.maxIterations;
+  return cfg;
+}
+
+/** Muat skill dari flag CLI ke agent, laporkan yang gagal */
+function loadSkills(agent: Agent, names: string[]): void {
+  for (const name of names) {
+    const skill = readSkill(process.cwd(), name);
+    if (!skill) {
+      console.error(chalk.yellow(`⚠ skill '${name}' tidak ditemukan (lihat /skills)`));
+      continue;
+    }
+    agent.addSkill(skill.name, readFileSync(skill.file, "utf8"));
+  }
+}
+
+/** Auto-setup: hanya kalau config file BELUM ADA */
+async function ensureConfigured(args: ParsedArgs, cfg: Config): Promise<Config> {
+  const needsSetup = !configExists() || !cfg.apiKey;
+  if (needsSetup && !args.noSetup) {
+    await runSetup(cfg);
+    return applyCliOverrides(loadConfig(), args);
+  }
+  return cfg;
+}
+
+async function main(): Promise<void> {
+  const args = parseArgs(process.argv.slice(2));
+
+  // `setup` selalu jalankan wizard
+  if (args.command === "setup") {
+    await runSetup(loadConfig());
+    return;
+  }
+
+  let cfg = applyCliOverrides(loadConfig(), args);
+
+  if (args.command === "info") {
+    cmdInfo(cfg);
+    return;
+  }
+
+  // auto-setup untuk chat/run
+  cfg = await ensureConfigured(args, cfg);
+
+  let agent = new Agent(cfg);
+  if (args.system) agent.setSystemPrompt(args.system);
+  loadSkills(agent, args.skill ?? []);
+
+  if (args.command === "run") {
+    if (args.prompt.length === 0) {
+      console.error('error: prompt kosong. Contoh: nusa-forge run "halo"');
+      process.exit(1);
+    }
+    const sp = ui.spinner("thinking…");
+    try {
+      const out = await agent.run(args.prompt.join(" "), (logLine) => sp.log(logLine));
+      sp.stop();
+      console.log(process.stdout.isTTY ? ui.formatMarkdown(out) : out);
+      console.error(ui.formatUsageLine(agent));
+    } catch (e: any) {
+      sp.stop();
+      console.error(chalk.red("error:"), e.message);
+      process.exit(1);
+    }
+    return;
+  }
+
+  // chat mode
+  process.on("SIGINT", () => {
+    screen.leave();
+    realLog("\n" + chalk.dim("bye 👋"));
+    process.exit(0);
+  });
+
+  const pendingPrompt = args.prompt.length > 0 ? args.prompt.join(" ") : null;
+
+  while (true) {
+    const res = await chatLoop(agent, cfg, pendingPrompt);
+    if (res === "exit") return;
+
+    // `/setup`: jalankan wizard ulang lalu restart sesi chat
+    await runSetup(loadConfig());
+    cfg = applyCliOverrides(loadConfig(), args);
+    agent = new Agent(cfg);
+    if (args.system) agent.setSystemPrompt(args.system);
+    loadSkills(agent, args.skill ?? []);
+  }
+}
+
+main().catch((e) => {
+  screen.leave();
+  console.error(chalk.red("fatal:"), e.message ?? e);
+  process.exit(1);
+});

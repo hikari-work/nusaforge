@@ -1,0 +1,311 @@
+import chalk from "chalk";
+import { LLMClient, Message, RateLimitInfo } from "./client";
+import { Config } from "./config";
+import { ToolRegistry } from "./tools";
+import { theme } from "./theme";
+
+export interface UsageStats {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  cachedTokens: number;
+  reasoningTokens: number;
+  requests: number;
+  durationMs: number;
+  hasTokenData: boolean;
+}
+
+export interface ToolActivityStats {
+  totalCalls: number;
+  filesRead: number;
+  filesEdited: number;
+  filesWritten: number;
+  searches: number;
+  commandsRun: number;
+}
+
+export type ModelLevel = "low" | "high";
+
+export interface ContextStatus {
+  usedTokens: number;
+  limitTokens: number;
+  remainingTokens: number;
+  percentUsed: number;
+  estimated: boolean;
+}
+
+function emptyUsage(): UsageStats {
+  return {
+    promptTokens: 0,
+    completionTokens: 0,
+    totalTokens: 0,
+    cachedTokens: 0,
+    reasoningTokens: 0,
+    requests: 0,
+    durationMs: 0,
+    hasTokenData: false,
+  };
+}
+
+function emptyToolStats(): ToolActivityStats {
+  return {
+    totalCalls: 0,
+    filesRead: 0,
+    filesEdited: 0,
+    filesWritten: 0,
+    searches: 0,
+    commandsRun: 0,
+  };
+}
+
+export function guessContextLimit(model: string): number {
+  const m = model.toLowerCase();
+  if (m.includes("gemini-2") || m.includes("gemini-1.5") || m.includes("gpt-4.1")) {
+    return 1_000_000;
+  }
+  if (m.includes("claude-")) return 200_000;
+  if (m.includes("o1") || m.includes("o3") || m.includes("o4") || m.includes("gpt-4o")) {
+    return 128_000;
+  }
+  if (m.includes("deepseek")) return 64_000;
+  if (m.includes("llama-3.3") || m.includes("llama-3.1") || m.includes("llama3.2")) {
+    return 128_000;
+  }
+  if (m.includes("qwen")) return 32_768;
+  return 128_000;
+}
+
+export class Agent {
+  private client: LLMClient;
+  private tools: ToolRegistry;
+  private messages: Message[];
+  private model: string;
+  private level: ModelLevel;
+  private maxIterations: number;
+  private customContextLimit?: number;
+  private tokenBudget?: number;
+  private lastUsage: UsageStats = emptyUsage();
+  private sessionUsage: UsageStats = emptyUsage();
+  private toolStats: ToolActivityStats = emptyToolStats();
+  private lastRateLimit?: RateLimitInfo;
+  private lastKnownContextTokens: number | null = null;
+  private skills = new Map<string, string>();
+
+  constructor(config: Config) {
+    if (!config.apiKey) {
+      throw new Error("api_key kosong, jalankan: nusa-forge setup");
+    }
+    this.client = new LLMClient(config.baseUrl, config.apiKey);
+    this.tools = new ToolRegistry({
+      cwd: process.cwd(),
+      allowShell: config.allowShell,
+    });
+    this.model = config.model;
+    this.level = config.modelLevel ?? "high";
+    this.maxIterations = config.maxIterations;
+    this.customContextLimit = config.contextLimit;
+    this.tokenBudget = config.tokenBudget;
+    const sys =
+      config.systemPrompt ??
+      `You are Nusa Forge, an expert CLI AI coding agent.\n` +
+        `Workspace cwd: ${process.cwd()} (platform: ${process.platform}).\n` +
+        `Workflow: inspect codebase with find_files, grep, and read_file before editing; ` +
+        `prefer edit_file for targeted edits and write_file for new files; ` +
+        `use shell (if enabled) to run typecheck/tests/builds to verify your work. Be concise and accurate.`;
+    this.messages = [{ role: "system", content: sys }];
+  }
+
+  getModel(): string { return this.model; }
+  setModel(m: string): void { this.model = m; }
+  getModelLevel(): ModelLevel { return this.level; }
+  setModelLevel(l: ModelLevel): void { this.level = l; }
+  messageCount(): number { return this.messages.length; }
+  messagesList(): readonly Message[] { return this.messages; }
+  toolNames(): string[] { return this.tools.names(); }
+  toolList(): Array<{ name: string; description: string }> { return this.tools.describe(); }
+  allowShell(): boolean { return this.tools.names().includes("shell"); }
+  setAllowShell(enabled: boolean): void { this.tools.setAllowShell(enabled); }
+  /** low = satu panggilan, tanpa tool; high = agent penuh (max iterasi dari config) */
+  getMaxIterations(): number { return this.level === "low" ? 1 : this.maxIterations; }
+  setMaxIterations(n: number): void { this.maxIterations = Math.max(1, Math.floor(n)); }
+  getContextLimit(): number { return this.customContextLimit ?? guessContextLimit(this.model); }
+  setContextLimit(n: number | undefined): void { this.customContextLimit = n; }
+  getTokenBudget(): number | undefined { return this.tokenBudget; }
+  setTokenBudget(n: number | undefined): void { this.tokenBudget = n; }
+  getLastUsage(): UsageStats { return { ...this.lastUsage }; }
+  getSessionUsage(): UsageStats { return { ...this.sessionUsage }; }
+  getToolStats(): ToolActivityStats { return { ...this.toolStats }; }
+  getRateLimit(): RateLimitInfo | undefined {
+    return this.lastRateLimit ? { ...this.lastRateLimit } : undefined;
+  }
+
+  getContextStatus(): ContextStatus {
+    const limit = this.getContextLimit();
+    const estimated = this.lastKnownContextTokens === null;
+    const used =
+      this.lastKnownContextTokens ??
+      Math.ceil(JSON.stringify(this.messages).length / 4);
+    const remaining = Math.max(0, limit - used);
+    const percentUsed = limit > 0 ? Math.min(100, (used / limit) * 100) : 0;
+    return {
+      usedTokens: used,
+      limitTokens: limit,
+      remainingTokens: remaining,
+      percentUsed,
+      estimated,
+    };
+  }
+
+  resetUsage(): void {
+    this.lastUsage = emptyUsage();
+    this.sessionUsage = emptyUsage();
+    this.toolStats = emptyToolStats();
+  }
+
+  /** Tempel isi skill ke system prompt (sekali per skill) */
+  addSkill(name: string, body: string): boolean {
+    if (this.skills.has(name)) return false;
+    this.skills.set(name, body);
+    this.setSystemPrompt(`${this.systemPrompt() ?? ""}\n\n## Skill: ${name}\n${body}`.trim());
+    return true;
+  }
+
+  skillNames(): string[] { return [...this.skills.keys()]; }
+
+  systemPrompt(): string | undefined {
+    const sys = this.messages.find((m) => m.role === "system");
+    return sys?.content ?? undefined;
+  }
+
+  setSystemPrompt(prompt: string): void {
+    const first = this.messages[0];
+    if (first?.role === "system") {
+      first.content = prompt;
+      return;
+    }
+    this.messages.unshift({ role: "system", content: prompt });
+  }
+
+  clearHistory(): void {
+    const sys = this.systemPrompt();
+    this.messages = sys ? [{ role: "system", content: sys }] : [];
+    this.lastKnownContextTokens = null;
+  }
+
+  /** Pangkas pesan lama sambil menjaga system prompt dan batas turn user yang valid */
+  compactHistory(keepRecentUserTurns = 3): { removed: number; kept: number } {
+    const sys = this.messages[0]?.role === "system" ? [this.messages[0]] : [];
+    const rest = sys.length ? this.messages.slice(1) : this.messages.slice();
+
+    const userIndices: number[] = [];
+    for (let i = 0; i < rest.length; i++) {
+      if (rest[i].role === "user") userIndices.push(i);
+    }
+    if (userIndices.length <= keepRecentUserTurns) {
+      return { removed: 0, kept: this.messages.length };
+    }
+
+    const cutIdx = userIndices[userIndices.length - keepRecentUserTurns];
+    const keptRest = rest.slice(cutIdx);
+    const next = [...sys, ...keptRest];
+    const removed = this.messages.length - next.length;
+    this.messages = next;
+    this.lastKnownContextTokens = null;
+    return { removed, kept: this.messages.length };
+  }
+
+  async run(
+    userInput: string,
+    onToolCall?: (line: string) => void
+  ): Promise<string> {
+    const savedLen = this.messages.length;
+    this.messages.push({ role: "user", content: userInput });
+    const maxIter = this.getMaxIterations();
+    const schema = this.level === "low" ? [] : this.tools.schemas();
+    const turn = emptyUsage();
+    const t0 = Date.now();
+
+    try {
+      for (let i = 0; i < maxIter; i++) {
+        const { message: reply, usage, rateLimit } = await this.client.chatWithUsage(
+          this.model,
+          this.messages,
+          schema
+        );
+        if (rateLimit) this.lastRateLimit = rateLimit;
+        turn.requests += 1;
+        if (usage) {
+          turn.hasTokenData = true;
+          turn.promptTokens += usage.promptTokens;
+          turn.completionTokens += usage.completionTokens;
+          turn.totalTokens += usage.totalTokens;
+          turn.cachedTokens += usage.cachedTokens ?? 0;
+          turn.reasoningTokens += usage.reasoningTokens ?? 0;
+          this.lastKnownContextTokens = usage.promptTokens + usage.completionTokens;
+        }
+        // low: satu panggilan tanpa tool, buang tool_calls agar history tetap valid
+        if (this.level === "low") reply.tool_calls = undefined;
+        this.messages.push(reply);
+
+        const calls = reply.tool_calls ?? [];
+        if (calls.length === 0) {
+          turn.durationMs = Date.now() - t0;
+          this.recordUsage(turn);
+          return reply.content ?? "";
+        }
+
+        for (const call of calls) {
+          const fnName = call.function?.name ?? "";
+          const fnArgs = call.function?.arguments ?? "{}";
+          this.trackTool(fnName);
+
+          const iterTag = chalk.dim(`[${i + 1}/${maxIter}]`);
+          const logLine = `  ${iterTag} ${theme.title("⚙")} ${chalk.cyan(fnName)}(${chalk.dim(
+            truncate(fnArgs, 64)
+          )})`;
+          if (onToolCall) onToolCall(logLine);
+          else console.error(logLine);
+
+          const result = await this.tools.execute(fnName, fnArgs);
+          this.messages.push({
+            role: "tool",
+            tool_call_id: call.id,
+            content: result,
+          });
+        }
+      }
+      throw new Error(`max iterations (${maxIter}) reached`);
+    } catch (e) {
+      this.messages.length = savedLen;
+      throw e;
+    }
+  }
+
+  private trackTool(name: string): void {
+    this.toolStats.totalCalls += 1;
+    if (name === "read_file") this.toolStats.filesRead += 1;
+    else if (name === "edit_file") this.toolStats.filesEdited += 1;
+    else if (name === "write_file") this.toolStats.filesWritten += 1;
+    else if (name === "grep" || name === "find_files" || name === "list_dir") {
+      this.toolStats.searches += 1;
+    } else if (name === "shell") this.toolStats.commandsRun += 1;
+  }
+
+  private recordUsage(turn: UsageStats): void {
+    this.lastUsage = turn;
+    this.sessionUsage.requests += turn.requests;
+    this.sessionUsage.durationMs += turn.durationMs;
+    if (turn.hasTokenData) {
+      this.sessionUsage.hasTokenData = true;
+      this.sessionUsage.promptTokens += turn.promptTokens;
+      this.sessionUsage.completionTokens += turn.completionTokens;
+      this.sessionUsage.totalTokens += turn.totalTokens;
+      this.sessionUsage.cachedTokens += turn.cachedTokens;
+      this.sessionUsage.reasoningTokens += turn.reasoningTokens;
+    }
+  }
+}
+
+function truncate(s: string, n: number): string {
+  return s.length > n ? s.slice(0, n) + "…" : s;
+}
