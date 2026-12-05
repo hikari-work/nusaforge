@@ -1,30 +1,56 @@
 # NusaForge
 
-AI coding agent CLI berbahasa Indonesia. Terminal UI dengan kotak input yang menempel di bawah, output yang menggulir di atas, tool calling, skill, dan dukungan endpoint LLM apa pun yang kompatibel dengan OpenAI.
+<p align="center">
+  <strong>AI coding agent CLI berbahasa Indonesia.</strong><br>
+  Terminal UI yang rapi, tool calling, skill, dan dukungan endpoint LLM apa pun yang kompatibel dengan OpenAI.
+</p>
 
-```
-❯ you
-╭──────────────────────────────────────────╮
-│ jelaskan isi src/ui.ts                   │
-╰──────────────────────────────────────────╯
-```
+<p align="center">
+  <a href="https://www.npmjs.com/package/nusaforge"><img alt="npm version" src="https://img.shields.io/npm/v/nusaforge?style=flat-square&logo=npm&logoColor=white"></a>
+  <a href="https://www.npmjs.com/package/nusaforge"><img alt="npm downloads" src="https://img.shields.io/npm/dm/nusaforge?style=flat-square&logo=npm&logoColor=white"></a>
+  <a href="https://github.com/lordwanz/nusaforge/blob/main/LICENSE"><img alt="license" src="https://img.shields.io/npm/l/nusaforge?style=flat-square"></a>
+  <a href="https://bun.sh"><img alt="runtime Bun" src="https://img.shields.io/badge/runtime-Bun%20%3E%3D%201.1-F472B6?style=flat-square&logo=bun&logoColor=white"></a>
+  <a href="https://github.com/lordwanz/nusaforge"><img alt="GitHub stars" src="https://img.shields.io/github/stars/lordwanz/nusaforge?style=flat-square&logo=github"></a>
+</p>
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/lordwanz/nusaforge/main/assets/6098129850200691359.jpg" alt="Demo antarmuka NusaForge" width="900">
+</p>
+
+## Daftar isi
+
+- [Tentang](#tentang)
+- [Fitur](#fitur)
+- [Instalasi](#instalasi)
+- [Mulai cepat](#mulai-cepat)
+- [Pemakaian](#pemakaian)
+- [Konfigurasi](#konfigurasi)
+- [Level model](#level-model)
+- [Skill](#skill)
+- [Slash command](#slash-command)
+- [Tool](#tool)
+- [Pengembangan](#pengembangan)
+- [Lisensi](#lisensi)
+
+## Tentang
+
+NusaForge adalah coding agent untuk terminal. Kotak input menempel di bawah, output menggulir di region atas, dan status bar menampilkan model, level, pemakaian context, serta status shell secara langsung. Agent bisa membaca file, mengedit kode, mencari teks, menjalankan perintah, dan memuat instruksi tambahan lewat skill.
+
+Cocok untuk provider apa pun yang menyediakan endpoint `/chat/completions` yang kompatibel dengan OpenAI, termasuk OpenAI, DeepSeek, OpenRouter, Groq, dan Ollama lokal.
 
 ## Fitur
 
-- TUI sticky: kotak input dan status bar tetap di bawah, output menggulir di region atas, scrollback terminal tetap bisa dibuka.
-- Tool calling: baca, edit, tulis file, lihat folder, cari file, grep, dan shell opsional.
+- TUI sticky: kotak input dan status bar tetap di bawah, scrollback terminal tetap bisa dibuka.
+- Tool calling: `read_file`, `edit_file`, `write_file`, `list_dir`, `find_files`, `grep`, dan `shell` opsional.
 - Level model `low` dan `high`: `low` menjawab langsung tanpa tool, `high` menjalankan agent loop penuh.
-- Skill: instruksi tambahan dari `skills/<nama>/SKILL.md` atau `.nusa-forge/skills/<nama>/SKILL.md`.
-- Slash command untuk status, limit, usage, history, dan konfigurasi.
-- Pemantauan context, token budget, dan rate limit.
-- Bisa dipakai lewat chat interaktif, sekali jalan (`run`), atau binary standalone.
-
-## Prasyarat
-
-- [Bun](https://bun.sh) versi 1.1 atau lebih baru.
-- API key untuk provider LLM yang kompatibel dengan OpenAI (OpenAI, DeepSeek, Ollama, OpenRouter, dan sejenisnya).
+- Skill dari `skills/<nama>/SKILL.md` dan `.nusa-forge/skills/<nama>/SKILL.md`.
+- Pemantauan context, token budget, rate limit, dan statistik usage.
+- Mode chat interaktif, sekali jalan, atau binary standalone.
+- Copy UI berbahasa Indonesia dan palet warna konsisten.
 
 ## Instalasi
+
+Prasyarat: [Bun](https://bun.sh) versi 1.1 atau lebih baru.
 
 Global lewat npm:
 
@@ -32,11 +58,17 @@ Global lewat npm:
 npm install -g nusaforge
 ```
 
+Atau lewat Bun:
+
+```bash
+bun add -g nusaforge
+```
+
 Dari source:
 
 ```bash
-git clone <repo>
-cd nusa-forge
+git clone https://github.com/lordwanz/nusaforge.git
+cd nusaforge
 bun install
 bun run src/index.ts
 ```
@@ -45,26 +77,66 @@ Build binary standalone:
 
 ```bash
 bun run build
-# hasil: dist/nusa-forge (Windows: dist/nusa-forge.exe)
+# Windows: dist/nusa-forge.exe
+# Linux/macOS: dist/nusa-forge
 ```
 
-## Menjalankan
+## Mulai cepat
 
 ```bash
-nusaforge                 # chat interaktif, wizard jalan otomatis saat pertama kali
-nusaforge run "halo"      # sekali jalan
-nusaforge setup           # wizard konfigurasi
-nusaforge info            # lihat konfigurasi efektif
+nusaforge
 ```
 
-Perintah `nusa-forge` juga tersedia sebagai alias.
+Saat pertama kali dijalankan, wizard akan meminta provider, API key, model, dan izin shell. Setelah itu sesi chat langsung terbuka.
+
+Sekali jalan tanpa masuk mode chat:
+
+```bash
+nusaforge run "jelaskan isi src/ui.ts"
+```
+
+Perintah `nusa-forge` tersedia sebagai alias dari `nusaforge`.
+
+## Pemakaian
+
+```text
+nusaforge [command] [options] [prompt...]
+
+Commands:
+  chat               chat interaktif (default)
+  run <prompt>       sekali jalan
+  setup              wizard konfigurasi
+  info               tampilkan konfigurasi efektif
+
+Options:
+  --model <name>         override model
+  --level <low|high>     low tanpa tool, high agent penuh
+  --skill <name>         muat skill, bisa diulang
+  --base-url <url>       override endpoint
+  --system <text>        set system prompt
+  --allow-shell          aktifkan tool shell
+  --max-iterations <n>   max langkah tool per turn (default 25)
+  --no-setup             jangan auto-jalankan wizard
+  -v, --version          versi
+  -h, --help             bantuan
+```
+
+Contoh:
+
+```bash
+nusaforge --level low --model deepseek-chat
+nusaforge --skill review --allow-shell
+nusaforge info
+```
 
 ## Konfigurasi
 
 Lokasi file config:
 
-- Windows: `%APPDATA%\nusa-forge\config.json`
-- Linux/macOS: `~/.config/nusa-forge/config.json` atau `$XDG_CONFIG_HOME/nusa-forge/config.json`
+| OS | Path |
+| --- | --- |
+| Windows | `%APPDATA%\nusa-forge\config.json` |
+| Linux/macOS | `~/.config/nusa-forge/config.json` atau `$XDG_CONFIG_HOME/nusa-forge/config.json` |
 
 Contoh isi:
 
@@ -105,7 +177,7 @@ Env hanya dipakai kalau nilainya tidak kosong, jadi config file tidak tertimpa p
 | `low` | Satu panggilan model, tanpa tool. Cepat dan murah. |
 | `high` | Agent loop penuh, bisa memanggil tool sampai `maxIterations`. |
 
-Ganti saat runtime:
+Ganti saat sesi berjalan:
 
 ```text
 /level low
@@ -117,7 +189,7 @@ Atau lewat CLI: `nusaforge --level low`.
 
 ## Skill
 
-Buat skill baru:
+Skill adalah instruksi tambahan yang dimuat ke system prompt. Buat skill baru:
 
 ```text
 /skill add review
@@ -178,30 +250,6 @@ Folder `.nusa-forge/skills` di workspace juga dibaca dan diprioritaskan untuk sk
 | `/setup` | jalankan ulang wizard |
 | `/exit`, `/quit` | keluar |
 
-## Opsi CLI
-
-```text
-nusaforge [command] [options] [prompt...]
-
-Commands:
-  chat               chat interaktif (default)
-  run <prompt>       sekali jalan
-  setup              wizard konfigurasi
-  info               tampilkan konfigurasi efektif
-
-Options:
-  --model <name>         override model
-  --level <low|high>     low tanpa tool, high agent penuh
-  --skill <name>         muat skill, bisa diulang
-  --base-url <url>       override endpoint
-  --system <text>        set system prompt
-  --allow-shell          aktifkan tool shell
-  --max-iterations <n>   max langkah tool per turn (default 25)
-  --no-setup             jangan auto-jalankan wizard
-  -v, --version          versi
-  -h, --help             bantuan
-```
-
 ## Tool
 
 | Tool | Fungsi |
@@ -238,6 +286,14 @@ src/
   skills.ts   discovery dan pembuatan skill
 ```
 
+Kontribusi: fork repo, buat branch, jalankan `bun run typecheck`, lalu buka pull request.
+
 ## Lisensi
 
-MIT
+MIT. Lihat [LICENSE](https://github.com/lordwanz/nusaforge/blob/main/LICENSE).
+
+## Tautan
+
+- npm: https://www.npmjs.com/package/nusaforge
+- GitHub: https://github.com/lordwanz/nusaforge
+- Issues: https://github.com/lordwanz/nusaforge/issues

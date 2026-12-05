@@ -4,10 +4,18 @@
   "description": "AI coding agent CLI, Nusantara style",
   "license": "MIT",
   "author": "lordwanz",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lordwanz/nusaforge.git"
+  },
+  "homepage": "https://github.com/lordwanz/nusaforge#readme",
+  "bugs": {
+    "url": "https://github.com/lordwanz/nusaforge/issues"
+  },
   "type": "module",
   "bin": {
-    "nusaforge": "./src/index.ts",
-    "nusa-forge": "./src/index.ts"
+    "nusaforge": "src/index.ts",
+    "nusa-forge": "src/index.ts"
   },
   "files": [
     "src"
