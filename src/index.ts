@@ -816,6 +816,12 @@ async function handleSlash(line: string, agent: Agent, cfg: Config): Promise<Sla
       return "continue";
 
     case "/agents": {
+      if (arg.startsWith("cancel ")) {
+        const name = arg.slice(7).trim();
+        const msg = activeOrchestrator?.cancel(name) ?? "error: orchestrator belum aktif";
+        console.log(msg.startsWith("error") ? chalk.yellow(msg) : chalk.green("✓") + " " + msg);
+        return "continue";
+      }
       const defs = listAgents(process.cwd());
       const spawned = agent.subagents();
       const lines: string[] = [];
@@ -891,9 +897,15 @@ function loadSkills(agent: Agent, names: string[]): void {
   }
 }
 
+/** Orchestrator aktif; dipakai slash command untuk membatalkan subagent */
+let activeOrchestrator: Orchestrator | undefined;
+
 /** Sambungkan orchestrator subagent; definisi dibaca dari workspace (.nusa-forge/agents, agents/) */
-function wireOrchestrator(agent: Agent, cfg: Config): void {
-  agent.attachOrchestrator(new Orchestrator(cfg, process.cwd()));
+function wireOrchestrator(agent: Agent, cfg: Config): Orchestrator {
+  const orch = new Orchestrator(cfg, process.cwd());
+  agent.attachOrchestrator(orch);
+  activeOrchestrator = orch;
+  return orch;
 }
 
 /** Auto-setup: hanya kalau config file BELUM ADA */
