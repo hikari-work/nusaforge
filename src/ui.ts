@@ -244,16 +244,6 @@ export function detectProvider(baseUrl: string): string {
   }
 }
 
-// shortcut: branch dibaca sekali saat start, tidak ikut berubah kalau user ganti branch di sesi yang sama
-const gitBranch = (() => {
-  try {
-    const r = Bun.spawnSync(["git", "rev-parse", "--abbrev-ref", "HEAD"], { stderr: "ignore" });
-    return r.exitCode === 0 ? r.stdout.toString().trim() : "";
-  } catch {
-    return "";
-  }
-})();
-
 /** Satu baris status di atas input: model, context, token, limit, shell */
 export function makeStatusBar(agent: Agent): string {
   const ctx = agent.getContextStatus();
@@ -287,15 +277,10 @@ export function makeStatusBar(agent: Agent): string {
   const sep = ` ${theme.muted("│")} `;
   const render = (n: number) => head + (n > 0 ? sep + segs.slice(0, n).join(sep) : "");
 
-  const right = gitBranch ? `${theme.muted("branch:")} ${theme.accent(gitBranch)}` : "";
-  const limit = termWidth() - 1 - (right ? displayWidth(right) + 1 : 0);
-
   // buang segmen paling kanan dulu sampai muat satu baris
   let n = segs.length;
-  while (n > 0 && displayWidth(render(n)) > limit) n--;
-  const left = render(n);
-  if (!right) return left;
-  return left + " ".repeat(Math.max(1, limit - displayWidth(left))) + right;
+  while (n > 0 && displayWidth(render(n)) > termWidth() - 1) n--;
+  return render(n);
 }
 
 /** Gabungkan argumen console.log jadi satu baris (mirip util.format) */
