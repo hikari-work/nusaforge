@@ -1,6 +1,6 @@
 import { Agent } from "./agent";
 import type { Config } from "./config";
-import { readAgent, listAgents, type AgentDefinition } from "./agents";
+import { readAgent, type AgentDefinition } from "./agents";
 import type { AgentBridge, SpawnRequest } from "./tools";
 
 type Status = "running" | "done" | "error" | "cancelled";
@@ -16,7 +16,6 @@ interface Handle {
   busy: boolean;
   report?: string;
   parent?: Agent;
-  depth: number;
   controller?: AbortController;
 }
 
@@ -42,11 +41,6 @@ export class Orchestrator {
       cancel: (to) => this.cancel(to),
       list: () => this.list(),
     };
-  }
-
-  /** Definisi agent dari .nusa-forge/agents atau agents/ */
-  definitions(): AgentDefinition[] {
-    return listAgents(this.cwd);
   }
 
   list(): Array<{ name: string; description: string; status: string; report?: string }> {
@@ -75,7 +69,6 @@ export class Orchestrator {
       status: "running",
       busy: true,
       parent,
-      depth,
     };
     this.handles.set(name, handle);
 

@@ -184,6 +184,9 @@ export class Agent {
     this.toolStats.filesWritten += t.filesWritten;
     this.toolStats.searches += t.searches;
     this.toolStats.commandsRun += t.commandsRun;
+    // nol-kan setelah absorb supaya run berikutnya (send_message) tidak dihitung dua kali
+    child.sessionUsage = emptyUsage();
+    child.toolStats = emptyToolStats();
   }
   async initMcp(): Promise<McpServerStatus[]> {
     return await this.mcp.connectAll(process.cwd(), this.mcpConfig);
