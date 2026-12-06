@@ -158,6 +158,10 @@ export class Agent {
   subagents(): Array<{ name: string; description: string; status: string; report?: string }> {
     return this.tools.bridgeList();
   }
+  /** Warisi history parent (fork); disalin supaya mutasi anak tidak bocor ke induk */
+  inheritHistory(list: readonly Message[]): void {
+    this.messages = list.map((m) => ({ ...m }));
+  }
   /** Pesan masuk dari subagent/orchestrator; dibaca pada iterasi berikutnya */
   queueMessage(text: string): void { this.inbox.push(text); }
   /** Gabungkan pemakaian token & statistik tool subagent ke sesi ini */
@@ -396,24 +400,26 @@ export class Agent {
           return reply.content ?? "";
         }
 
-        for (const call of calls) {
-          const fnName = call.function?.name ?? "";
-          const fnArgs = call.function?.arguments ?? "{}";
-          this.trackTool(fnName);
+        const results = await Promise.all(
+          calls.map(async (call) => {
+            const fnName = call.function?.name ?? "";
+            const fnArgs = call.function?.arguments ?? "{}";
+            this.trackTool(fnName);
 
-          const iterTag = chalk.dim(`[${i + 1}/${maxIter}]`);
-          const logLine = `  ${iterTag} ${theme.title("⚙")} ${chalk.cyan(fnName)}(${chalk.dim(
-            truncate(fnArgs, 64)
-          )})`;
-          if (onToolCall) onToolCall(logLine);
-          else console.error(logLine);
+            const iterTag = chalk.dim(`[${i + 1}/${maxIter}]`);
+            const logLine = `  ${iterTag} ${theme.title("⚙")} ${chalk.cyan(fnName)}(${chalk.dim(
+              truncate(fnArgs, 64)
+            )})`;
+            if (onToolCall) onToolCall(logLine);
+            else console.error(logLine);
 
-          const result = await this.tools.execute(fnName, fnArgs, signal);
-          this.messages.push({
-            role: "tool",
-            tool_call_id: call.id,
-            content: result,
-          });
+            const result = await this.tools.execute(fnName, fnArgs, signal);
+            return { id: call.id, result };
+          })
+        );
+        // urutan hasil tetap sesuai tool_calls agar history valid
+        for (const { id, result } of results) {
+          this.messages.push({ role: "tool", tool_call_id: id, content: result });
         }
       }
       throw new Error(`max iterations (${maxIter}) reached`);
