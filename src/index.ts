@@ -201,6 +201,7 @@ const SLASH_MENU: ui.SlashCommandItem[] = [
   { cmd: "/shell", args: "[on|off]", desc: "cek atau toggle shell tool", hasArgs: true },
   { cmd: "/tools", desc: "daftar tool aktif (coding & MCP)" },
   { cmd: "/history", desc: "ringkasan pesan di context saat ini" },
+  { cmd: "/cls", desc: "bersihkan layar terminal" },
   { cmd: "/clear", desc: "bersihkan history percakapan" },
   { cmd: "/save", args: "[file]", desc: "simpan transcript (.json atau .md)", hasArgs: true },
   { cmd: "/setup", desc: "jalankan ulang wizard konfigurasi" },
@@ -498,6 +499,10 @@ async function chatLoop(agent: Agent, cfg: Config, pendingPrompt?: string | null
       popupDismissed = false;
       popupIndex = 0;
       lastQuery = "";
+      if (line === "cls") {
+        screen.clear();
+        continue;
+      }
       if (line) {
         console.log(userBox(line));
         if (line.startsWith("/")) {
@@ -621,6 +626,10 @@ async function handleSlash(line: string, agent: Agent, cfg: Config): Promise<Sla
       );
       return "continue";
     }
+
+    case "/cls":
+      screen.clear();
+      return "continue";
 
     case "/clear":
       agent.clearHistory();

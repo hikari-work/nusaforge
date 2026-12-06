@@ -497,6 +497,7 @@ export function printHelp(): void {
     ["/shell [on|off]", "cek atau toggle shell tool saat chat"],
     ["/tools", "daftar tool coding aktif beserta deskripsi"],
     ["/history", "ringkasan pesan di context saat ini"],
+    ["/cls", "bersihkan layar terminal"],
     ["/clear", "bersihkan history percakapan"],
     ["/save [file]", "simpan transcript (.json atau .md)"],
     ["/setup", "jalankan ulang wizard konfigurasi"],
@@ -774,6 +775,20 @@ export class StickyScreen {
     this.timer = setInterval(() => {
       if (process.stdout.rows !== this.lastRows) this.onResize();
     }, 500);
+  }
+
+  /** Bersihkan layar lalu gambar ulang input/status; scrollback terminal tetap bisa dibuka */
+  clear(): void {
+    if (!this.active) {
+      clearScreen();
+      return;
+    }
+    this.screen = [];
+    this.cursorRow = 1;
+    this.intact = false;
+    process.stdout.write("\x1b[2J\x1b[H");
+    if (this.onLayout) this.onLayout();
+    else this.applyRegion();
   }
 
   leave(): void {
