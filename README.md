@@ -23,7 +23,7 @@
 </p>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/lordwanz/nusaforge/main/assets/6098129850200691359.jpg" alt="Demo antarmuka NusaForge" width="900">
+  <img src="https://raw.githubusercontent.com/lordwanz/nusaforge/main/assets/6098129850200691359.jpg?v=2" alt="Demo antarmuka NusaForge" width="900">
 </p>
 
 ## Daftar isi
@@ -76,7 +76,7 @@ Cocok untuk provider apa pun yang menyediakan endpoint `/chat/completions` yang 
 Menampilkan antarmuka utama NusaForge, termasuk terminal UI, percakapan AI, dan status bar.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/lordwanz/nusaforge/main/assets/6098129850200691359.jpg" alt="Demo NusaForge Terminal Interface" width="900">
+  <img src="https://raw.githubusercontent.com/lordwanz/nusaforge/main/assets/6098129850200691359.jpg?v=2" alt="Demo NusaForge Terminal Interface" width="900">
 </p>
 
 ### 2. Slash Command Popup
@@ -84,7 +84,7 @@ Menampilkan antarmuka utama NusaForge, termasuk terminal UI, percakapan AI, dan 
 Menampilkan popup interaktif untuk mencari dan memilih slash command.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/lordwanz/nusaforge/main/assets/6100541259589033571.jpg" alt="Demo NusaForge Slash Command Popup" width="900">
+  <img src="https://raw.githubusercontent.com/lordwanz/nusaforge/main/assets/6100541259589033571.jpg?v=2" alt="Demo NusaForge Slash Command Popup" width="900">
 </p>
 
 ## Instalasi
