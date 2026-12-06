@@ -35,6 +35,11 @@ export interface ChatResult {
   rateLimit?: RateLimitInfo;
 }
 
+export interface ModelInfo {
+  id: string;
+  contextLength?: number;
+}
+
 export class LLMClient {
   private baseUrl: string;
   private apiKey: string;
@@ -42,6 +47,32 @@ export class LLMClient {
   constructor(baseUrl: string, apiKey: string) {
     this.baseUrl = baseUrl.replace(/\/$/, "");
     this.apiKey = apiKey;
+  }
+
+  async listModels(): Promise<ModelInfo[]> {
+    const headers: Record<string, string> = {};
+    if (this.apiKey && this.apiKey !== "local") {
+      headers.Authorization = `Bearer ${this.apiKey}`;
+    }
+    const res = await fetch(`${this.baseUrl}/models`, {
+      headers,
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!res.ok) throw new Error(`LLM ${res.status}`);
+    const data: any = await res.json();
+    const list: any[] = Array.isArray(data)
+      ? data
+      : Array.isArray(data?.data)
+        ? data.data
+        : Array.isArray(data?.models)
+          ? data.models
+          : [];
+    return list
+      .filter((m) => m && typeof m.id === "string")
+      .map((m) => {
+        const ctx = pickContextLength(m);
+        return ctx ? { id: m.id as string, contextLength: ctx } : { id: m.id as string };
+      });
   }
 
   async chat(model: string, messages: Message[], tools?: unknown[]): Promise<Message> {
@@ -108,6 +139,24 @@ export class LLMClient {
     const usage = parseUsage(data?.usage);
     return { message: out, usage, rateLimit };
   }
+}
+
+function pickContextLength(m: any): number | undefined {
+  const candidates = [
+    m.context_length,
+    m.context_window,
+    m.contextLength,
+    m.contextWindow,
+    m.max_context_length,
+    m.max_input_tokens,
+    m.max_model_len,
+    m.limit?.context,
+    m.top_provider?.context_length,
+  ];
+  for (const v of candidates) {
+    if (typeof v === "number" && Number.isFinite(v) && v > 0) return Math.floor(v);
+  }
+  return undefined;
 }
 
 function parseRateLimit(headers: Headers): RateLimitInfo | undefined {

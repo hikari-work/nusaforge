@@ -64,15 +64,23 @@ export function guessContextLimit(model: string): number {
   if (m.includes("gemini-2") || m.includes("gemini-1.5") || m.includes("gpt-4.1")) {
     return 1_000_000;
   }
-  if (m.includes("claude-")) return 200_000;
+  if (m.includes("claude-")) {
+    return /claude-(opus-4-[6-9]|sonnet-4-[6-9]|fable|opus-5|sonnet-5|haiku-5)/.test(m)
+      ? 1_000_000
+      : 200_000;
+  }
   if (m.includes("o1") || m.includes("o3") || m.includes("o4") || m.includes("gpt-4o")) {
     return 128_000;
   }
-  if (m.includes("deepseek")) return 64_000;
+  if (m.includes("deepseek")) {
+    return m.includes("v4") || m.includes("flash") || m.includes("pro") ? 1_000_000 : 128_000;
+  }
   if (m.includes("llama-3.3") || m.includes("llama-3.1") || m.includes("llama3.2")) {
     return 128_000;
   }
-  if (m.includes("qwen")) return 32_768;
+  if (m.includes("qwen")) {
+    return m.includes("qwen-max") ? 32_768 : 131_072;
+  }
   return 128_000;
 }
 
@@ -85,6 +93,7 @@ export class Agent {
   private maxIterations: number;
   private customContextLimit?: number;
   private tokenBudget?: number;
+  private modelCatalog = new Map<string, number>();
   private lastUsage: UsageStats = emptyUsage();
   private sessionUsage: UsageStats = emptyUsage();
   private toolStats: ToolActivityStats = emptyToolStats();
@@ -133,6 +142,15 @@ export class Agent {
   async initMcp(): Promise<McpServerStatus[]> {
     return await this.mcp.connectAll(process.cwd(), this.mcpConfig);
   }
+  async loadModelCatalog(): Promise<number> {
+    try {
+      const models = await this.client.listModels();
+      for (const m of models) {
+        if (m.contextLength) this.modelCatalog.set(m.id.toLowerCase(), m.contextLength);
+      }
+    } catch {}
+    return this.modelCatalog.size;
+  }
   async reloadMcp(): Promise<McpServerStatus[]> {
     return await this.mcp.connectAll(process.cwd(), this.mcpConfig);
   }
@@ -148,7 +166,13 @@ export class Agent {
   /** low = satu panggilan, tanpa tool; high = agent penuh (max iterasi dari config) */
   getMaxIterations(): number { return this.level === "low" ? 1 : this.maxIterations; }
   setMaxIterations(n: number): void { this.maxIterations = Math.max(1, Math.floor(n)); }
-  getContextLimit(): number { return this.customContextLimit ?? guessContextLimit(this.model); }
+  getContextLimit(): number {
+    return (
+      this.customContextLimit ??
+      this.modelCatalog.get(this.model.toLowerCase()) ??
+      guessContextLimit(this.model)
+    );
+  }
   setContextLimit(n: number | undefined): void { this.customContextLimit = n; }
   getTokenBudget(): number | undefined { return this.tokenBudget; }
   setTokenBudget(n: number | undefined): void { this.tokenBudget = n; }

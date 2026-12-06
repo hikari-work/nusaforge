@@ -899,6 +899,7 @@ async function main(): Promise<void> {
   if (args.system) agent.setSystemPrompt(args.system);
   loadSkills(agent, args.skill ?? []);
   await agent.initMcp();
+  await agent.loadModelCatalog();
 
   if (args.command === "run") {
     if (args.prompt.length === 0) {
@@ -946,6 +947,7 @@ async function main(): Promise<void> {
     if (args.system) agent.setSystemPrompt(args.system);
     loadSkills(agent, args.skill ?? []);
     await agent.initMcp();
+  await agent.loadModelCatalog();
   }
 }
 
