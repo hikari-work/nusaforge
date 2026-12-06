@@ -399,6 +399,10 @@ src/
 
 Kontribusi: fork repo, buat branch, jalankan `bun run typecheck`, lalu buka pull request.
 
+## Kontributor
+
+Lihat [CONTRIBUTORS.md](CONTRIBUTORS.md).
+
 ## Lisensi
 
 MIT. Lihat [LICENSE](https://github.com/lordwanz/nusaforge/blob/main/LICENSE).
