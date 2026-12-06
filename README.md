@@ -146,6 +146,7 @@ Commands:
   run <prompt>       sekali jalan
   setup              wizard konfigurasi
   info               tampilkan konfigurasi efektif
+  update [--check]   cek & pasang versi terbaru dari npm
 
 Options:
   --model <name>         override model
@@ -329,6 +330,7 @@ Dokumentasi protokol: https://modelcontextprotocol.io/
 | `/clear`                 | hapus history                                    |
 | `/save [file]`           | simpan transcript (`transcript.json` atau `.md`) |
 | `/setup`                 | jalankan ulang wizard                            |
+| `/update [--check]`      | cek & pasang versi terbaru dari npm              |
 | `/exit`, `/quit`         | keluar                                           |
 
 ## Slash Command Popup
