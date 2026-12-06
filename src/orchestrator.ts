@@ -157,8 +157,8 @@ export class Orchestrator {
 
   private async makeAgent(def: AgentDefinition | undefined, parent: Agent): Promise<Agent> {
     const agent = new Agent({ ...this.cfg });
-    // model selalu ikut induk: slug dari file agent bisa tak ada di provider, spawn gagal
-    agent.setModel(parent.getModel());
+    // subagent selalu pakai model sesi induk; model di file agent diabaikan
+    agent.setModel(parent.getModel() || this.cfg.model);
     if (def?.system) agent.setSystemPrompt(def.system);
     if (def?.maxIterations) agent.setMaxIterations(def.maxIterations);
     if (def?.tools) agent.setAllowedTools(def.tools);
