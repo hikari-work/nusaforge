@@ -10,6 +10,7 @@ describe("guessContextLimit", () => {
     ["claude-haiku-4-5", 200_000],
     ["claude-sonnet-4-5", 200_000],
     ["claude-3-7-sonnet", 200_000],
+    ["claude-sonnet-4-20250514", 200_000],
     ["deepseek-v4-pro", 1_000_000],
     ["deepseek-v4-flash", 1_000_000],
     ["deepseek-chat", 128_000],

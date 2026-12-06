@@ -67,10 +67,12 @@ export function guessContextLimit(model: string): number {
   if (m.includes("claude")) {
     if (m.includes("fable")) return 1_000_000;
     // versi diambil dari dua angka pertama: claude-3-5, claude-sonnet-4-6, claude-sonnet-5-5
+    // minor harus <100 supaya tanggal rilis (claude-sonnet-4-20250514) tidak dianggap versi
     const nums = m.match(/\d+/g)?.map(Number) ?? [];
     const major = nums[0] ?? 0;
     const minor = nums[1] ?? 0;
-    return major >= 5 || (major === 4 && minor >= 6) ? 1_000_000 : 200_000;
+    const recent = minor < 100 && (major >= 5 || (major === 4 && minor >= 6));
+    return recent ? 1_000_000 : 200_000;
   }
   if (m.includes("o1") || m.includes("o3") || m.includes("o4") || m.includes("gpt-4o")) {
     return 128_000;
