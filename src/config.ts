@@ -2,6 +2,7 @@ import { readFileSync, existsSync, mkdirSync, writeFileSync, unlinkSync } from "
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 import type { ModelLevel } from "./agent";
+import type { McpServerConfig } from "./mcp";
 
 export interface Config {
   apiKey: string;
@@ -13,6 +14,7 @@ export interface Config {
   allowShell: boolean;
   contextLimit?: number;
   tokenBudget?: number;
+  mcpServers?: Record<string, McpServerConfig>;
 }
 
 const DEFAULT: Config = {
@@ -78,6 +80,9 @@ export function loadConfig(): Config {
           cfg.tokenBudget = Math.floor(raw.tokenBudget);
         }
         if (typeof raw.allowShell === "boolean") cfg.allowShell = raw.allowShell;
+        if (raw.mcpServers && typeof raw.mcpServers === "object" && !Array.isArray(raw.mcpServers)) {
+          cfg.mcpServers = raw.mcpServers as Record<string, McpServerConfig>;
+        }
       }
     } catch (e) {
       console.warn(`warn: config parse error at ${path}:`, e);

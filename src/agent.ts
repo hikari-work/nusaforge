@@ -1,6 +1,7 @@
 import chalk from "chalk";
 import { LLMClient, Message, RateLimitInfo } from "./client";
 import { Config } from "./config";
+import { McpManager, type McpServerConfig, type McpServerStatus } from "./mcp";
 import { ToolRegistry } from "./tools";
 import { theme } from "./theme";
 
@@ -90,16 +91,20 @@ export class Agent {
   private lastRateLimit?: RateLimitInfo;
   private lastKnownContextTokens: number | null = null;
   private skills = new Map<string, string>();
+  private mcp = new McpManager();
+  private mcpConfig?: Record<string, McpServerConfig>;
 
   constructor(config: Config) {
     if (!config.apiKey) {
       throw new Error("api_key kosong, jalankan: nusa-forge setup");
     }
     this.client = new LLMClient(config.baseUrl, config.apiKey);
+    this.mcpConfig = config.mcpServers;
     this.tools = new ToolRegistry({
       cwd: process.cwd(),
       allowShell: config.allowShell,
     });
+    this.tools.setMcpManager(this.mcp);
     this.model = config.model;
     this.level = config.modelLevel ?? "high";
     this.maxIterations = config.maxIterations;
@@ -125,6 +130,21 @@ export class Agent {
   toolList(): Array<{ name: string; description: string }> { return this.tools.describe(); }
   allowShell(): boolean { return this.tools.names().includes("shell"); }
   setAllowShell(enabled: boolean): void { this.tools.setAllowShell(enabled); }
+  async initMcp(): Promise<McpServerStatus[]> {
+    return await this.mcp.connectAll(process.cwd(), this.mcpConfig);
+  }
+  async reloadMcp(): Promise<McpServerStatus[]> {
+    return await this.mcp.connectAll(process.cwd(), this.mcpConfig);
+  }
+  async closeMcp(): Promise<void> {
+    await this.mcp.disconnectAll();
+  }
+  mcpStatuses(): McpServerStatus[] {
+    return this.mcp.getStatuses();
+  }
+  mcpToolCount(): number {
+    return this.mcp.getTools().length;
+  }
   /** low = satu panggilan, tanpa tool; high = agent penuh (max iterasi dari config) */
   getMaxIterations(): number { return this.level === "low" ? 1 : this.maxIterations; }
   setMaxIterations(n: number): void { this.maxIterations = Math.max(1, Math.floor(n)); }

@@ -9,6 +9,12 @@ import chalk from "chalk";
 
 import { Agent, type ModelLevel } from "./agent";
 import { Config, loadConfig, configPath, configExists } from "./config";
+import {
+  mcpConfigPath,
+  saveGlobalMcpServer,
+  removeGlobalMcpServer,
+  setGlobalMcpServerDisabled,
+} from "./mcp";
 import { runSetup } from "./setup";
 import { listSkills, readSkill, createSkill } from "./skills";
 import { theme } from "./theme";
@@ -179,27 +185,37 @@ function cmdInfo(cfg: Config): void {
   );
 }
 
-const SLASH_COMMANDS = [
-  "/help",
-  "/status",
-  "/limits",
-  "/limit",
-  "/usage",
-  "/compact",
-  "/model",
-  "/level",
-  "/skill",
-  "/skills",
-  "/system",
-  "/shell",
-  "/tools",
-  "/history",
-  "/clear",
-  "/save",
-  "/setup",
-  "/exit",
-  "/quit",
-] as const;
+const SLASH_MENU: ui.SlashCommandItem[] = [
+  { cmd: "/help", desc: "tampilkan daftar slash commands" },
+  { cmd: "/mcp", args: "[subcmd]", desc: "kelola server MCP (list, add, remove, reload)", hasArgs: true },
+  { cmd: "/status", desc: "info provider, model, workspace & session" },
+  { cmd: "/limits", desc: "cek sisa context, rate limit API & budget" },
+  { cmd: "/limit", args: "<jenis> <n>", desc: "atur limit: context, tokens, iter", hasArgs: true },
+  { cmd: "/usage", args: "[reset]", desc: "detail pemakaian token & kecepatan", hasArgs: true },
+  { cmd: "/compact", args: "[n]", desc: "ringkas history lama (simpan n turn)", hasArgs: true },
+  { cmd: "/model", args: "[name]", desc: "tampilkan atau ganti model aktif", hasArgs: true },
+  { cmd: "/level", args: "[low|high]", desc: "ubah level model (low/high)", hasArgs: true },
+  { cmd: "/skills", desc: "daftar skill di skills/<nama>/SKILL.md" },
+  { cmd: "/skill", args: "<nama>", desc: "muat atau buat skill baru", hasArgs: true },
+  { cmd: "/system", args: "[text]", desc: "tampilkan atau ganti system prompt", hasArgs: true },
+  { cmd: "/shell", args: "[on|off]", desc: "cek atau toggle shell tool", hasArgs: true },
+  { cmd: "/tools", desc: "daftar tool aktif (coding & MCP)" },
+  { cmd: "/history", desc: "ringkasan pesan di context saat ini" },
+  { cmd: "/clear", desc: "bersihkan history percakapan" },
+  { cmd: "/save", args: "[file]", desc: "simpan transcript (.json atau .md)", hasArgs: true },
+  { cmd: "/setup", desc: "jalankan ulang wizard konfigurasi" },
+  { cmd: "/exit", desc: "keluar dari Nusa Forge" },
+];
+
+const SLASH_COMMANDS = [...SLASH_MENU.map((m) => m.cmd), "/quit"] as const;
+
+function getSlashMatches(line: string): ui.SlashCommandItem[] {
+  if (!line.startsWith("/") || /\s/.test(line)) return [];
+  const q = line.toLowerCase();
+  const prefix = SLASH_MENU.filter((item) => item.cmd.startsWith(q));
+  if (prefix.length > 0) return prefix;
+  return SLASH_MENU.filter((item) => item.cmd.includes(q.slice(1)));
+}
 
 function slashCompleter(line: string): [string[], string] {
   const trimmed = line.trimStart();
@@ -310,9 +326,24 @@ function inputBox(text: string, cursor = text.length, hint?: string): InputBox {
   return { lines, cursorLine: 1 + (lineIdx - start), cursorCol: prefixW + 2 + colInLine };
 }
 
-function drawInput(agent: Agent, text: string, cursor: number): void {
+function drawInput(
+  agent: Agent,
+  text: string,
+  cursor: number,
+  popup?: { items: ui.SlashCommandItem[]; index: number }
+): void {
   const box = inputBox(text, cursor, ui.inputHint(agent));
-  screen.paint([ui.makeStatusBar(agent), ...box.lines], 1 + box.cursorLine, box.cursorCol);
+  const rows = process.stdout.rows ?? 24;
+  const maxPopupRows = Math.max(3, rows - box.lines.length - 5);
+  const popupLines =
+    popup && popup.items.length > 0
+      ? ui.renderSlashPopup(popup.items, popup.index, Math.min(8, maxPopupRows))
+      : [];
+  screen.paint(
+    [ui.makeStatusBar(agent), ...popupLines, ...box.lines],
+    1 + popupLines.length + box.cursorLine,
+    box.cursorCol
+  );
 }
 
 /** Kotak pesan user di riwayat chat, gayanya mengikuti kotak input */
@@ -361,16 +392,89 @@ async function chatLoop(agent: Agent, cfg: Config, pendingPrompt?: string | null
   });
   const rl = readline.createInterface({ input, output: sink, terminal: true, completer: slashCompleter });
 
-  const redraw = () => drawInput(agent, rl.line, rl.cursor);
+  let popupDismissed = false;
+  let popupIndex = 0;
+  let lastQuery = "";
+
+  const currentPopup = () => {
+    if (popupDismissed) return undefined;
+    const items = getSlashMatches(rl.line);
+    if (items.length === 0) return undefined;
+    if (rl.line !== lastQuery) {
+      lastQuery = rl.line;
+      popupIndex = 0;
+    }
+    if (popupIndex >= items.length) popupIndex = items.length - 1;
+    if (popupIndex < 0) popupIndex = 0;
+    return { items, index: popupIndex };
+  };
+
+  const redraw = () => drawInput(agent, rl.line, rl.cursor, currentPopup());
   // resize: gambar ulang kotak dengan lebar/tinggi baru
   screen.onLayout = redraw;
 
+  const replaceLine = (text: string) => {
+    const orig = (rl as any)._ttyWriteOrig as (s: any, k: any) => void;
+    orig.call(rl, null, { ctrl: true, name: "u" });
+    if (text) orig.call(rl, text, {});
+  };
+
+  const origTtyWrite = (rl as any)._ttyWrite?.bind(rl);
+  if (origTtyWrite) {
+    (rl as any)._ttyWriteOrig = origTtyWrite;
+    (rl as any)._ttyWrite = (s: any, key: readline.Key) => {
+      const popup = currentPopup();
+      if (popup && key) {
+        if (key.name === "up") {
+          popupIndex = (popupIndex - 1 + popup.items.length) % popup.items.length;
+          redraw();
+          return;
+        }
+        if (key.name === "down") {
+          popupIndex = (popupIndex + 1) % popup.items.length;
+          redraw();
+          return;
+        }
+        if (key.name === "tab") {
+          const picked = popup.items[popupIndex];
+          if (picked) {
+            replaceLine(picked.cmd + (picked.hasArgs ? " " : ""));
+            popupDismissed = false;
+            redraw();
+          }
+          return;
+        }
+        if (key.name === "escape") {
+          popupDismissed = true;
+          redraw();
+          return;
+        }
+        if (key.name === "return" || key.name === "enter") {
+          const picked = popup.items[popupIndex];
+          if (picked && rl.line.trim().toLowerCase() !== picked.cmd) {
+            replaceLine(picked.cmd);
+          }
+          popupDismissed = false;
+          origTtyWrite(s, key);
+          redraw();
+          return;
+        }
+      }
+
+      if (s || key?.name === "backspace" || key?.name === "delete") {
+        popupDismissed = false;
+      }
+      origTtyWrite(s, key);
+      redraw();
+    };
+  }
+
   // Interface tidak punya event keypress: pakai decoder readline di stdin agar kotak ikut ter-update saat mengetik
   readline.emitKeypressEvents(input, rl);
-  input.on("keypress", redraw);
   rl.on("SIGINT", () => {
     if (rl.line) {
       rl.write(null, { ctrl: true, name: "u" });
+      popupDismissed = false;
       redraw();
       return;
     }
@@ -391,6 +495,9 @@ async function chatLoop(agent: Agent, cfg: Config, pendingPrompt?: string | null
 
     for await (const raw of rl) {
       const line = raw.trim();
+      popupDismissed = false;
+      popupIndex = 0;
+      lastQuery = "";
       if (line) {
         console.log(userBox(line));
         if (line.startsWith("/")) {
@@ -408,7 +515,6 @@ async function chatLoop(agent: Agent, cfg: Config, pendingPrompt?: string | null
     screen.leave();
     return "exit";
   } finally {
-    input.off("keypress", redraw);
     rl.close();
   }
 }
@@ -548,6 +654,81 @@ async function handleSlash(line: string, agent: Agent, cfg: Config): Promise<Sla
         console.log(chalk.yellow("pakai: /level low|high"));
       }
       return "continue";
+
+    case "/mcp": {
+      const parts = arg.split(/\s+/).filter(Boolean);
+      const sub = (parts[0] ?? "").toLowerCase();
+
+      if (!sub || sub === "list") {
+        ui.printMcp(agent, mcpConfigPath());
+        return "continue";
+      }
+
+      if (sub === "reload") {
+        const sp = ui.spinner("menghubungkan ulang MCP servers…");
+        const statuses = await agent.reloadMcp();
+        sp.stop();
+        const ok = statuses.filter((s) => s.status === "connected").length;
+        console.log(`${chalk.green("✓")} MCP reload: ${ok}/${statuses.length} terhubung (${agent.mcpToolCount()} tools)`);
+        ui.printMcp(agent, mcpConfigPath());
+        return "continue";
+      }
+
+      if (sub === "add") {
+        const name = parts[1];
+        const target = parts[2];
+        if (!name || !target) {
+          console.log(chalk.yellow("pakai: /mcp add <nama> <command> [args...] atau /mcp add <nama> <https://url>"));
+          return "continue";
+        }
+        const isUrl = /^https?:\/\//i.test(target);
+        const entry = isUrl
+          ? { url: target }
+          : { command: target, args: parts.slice(3) };
+        const file = saveGlobalMcpServer(name, entry);
+        console.log(`${chalk.green("✓")} server MCP ${chalk.cyan(name)} disimpan ke ${chalk.dim(file)}`);
+        const sp = ui.spinner(`menghubungkan ${name}…`);
+        await agent.reloadMcp();
+        sp.stop();
+        ui.printMcp(agent, mcpConfigPath());
+        return "continue";
+      }
+
+      if (sub === "remove" || sub === "rm" || sub === "delete") {
+        const name = parts[1];
+        if (!name) {
+          console.log(chalk.yellow("pakai: /mcp remove <nama>"));
+          return "continue";
+        }
+        const removed = removeGlobalMcpServer(name);
+        if (!removed) {
+          console.log(chalk.yellow(`server '${name}' tidak ditemukan di ${mcpConfigPath()}`));
+          return "continue";
+        }
+        await agent.reloadMcp();
+        console.log(`${chalk.green("✓")} server MCP ${chalk.cyan(name)} dihapus`);
+        return "continue";
+      }
+
+      if (sub === "enable" || sub === "disable") {
+        const name = parts[1];
+        if (!name) {
+          console.log(chalk.yellow(`pakai: /mcp ${sub} <nama>`));
+          return "continue";
+        }
+        const ok = setGlobalMcpServerDisabled(name, sub === "disable");
+        if (!ok) {
+          console.log(chalk.yellow(`server '${name}' tidak ditemukan di ${mcpConfigPath()}`));
+          return "continue";
+        }
+        await agent.reloadMcp();
+        console.log(`${chalk.green("✓")} server MCP ${chalk.cyan(name)} ${sub === "disable" ? "dinonaktifkan" : "diaktifkan"}`);
+        return "continue";
+      }
+
+      console.log(chalk.yellow("pakai: /mcp [list | add <nama> <cmd|url> | remove <nama> | enable <nama> | disable <nama> | reload]"));
+      return "continue";
+    }
 
     case "/skill":
     case "/skills": {
@@ -717,10 +898,12 @@ async function main(): Promise<void> {
   let agent = new Agent(cfg);
   if (args.system) agent.setSystemPrompt(args.system);
   loadSkills(agent, args.skill ?? []);
+  await agent.initMcp();
 
   if (args.command === "run") {
     if (args.prompt.length === 0) {
       console.error('error: prompt kosong. Contoh: nusa-forge run "halo"');
+      await agent.closeMcp();
       process.exit(1);
     }
     const sp = ui.spinner("thinking…");
@@ -729,9 +912,11 @@ async function main(): Promise<void> {
       sp.stop();
       console.log(process.stdout.isTTY ? ui.formatMarkdown(out) : out);
       console.error(ui.formatUsageLine(agent));
+      await agent.closeMcp();
     } catch (e: any) {
       sp.stop();
       console.error(chalk.red("error:"), e.message);
+      await agent.closeMcp();
       process.exit(1);
     }
     return;
@@ -741,21 +926,26 @@ async function main(): Promise<void> {
   process.on("SIGINT", () => {
     screen.leave();
     realLog("\n" + chalk.dim("bye 👋"));
-    process.exit(0);
+    void agent.closeMcp().finally(() => process.exit(0));
   });
 
   const pendingPrompt = args.prompt.length > 0 ? args.prompt.join(" ") : null;
 
   while (true) {
     const res = await chatLoop(agent, cfg, pendingPrompt);
-    if (res === "exit") return;
+    if (res === "exit") {
+      await agent.closeMcp();
+      return;
+    }
 
     // `/setup`: jalankan wizard ulang lalu restart sesi chat
+    await agent.closeMcp();
     await runSetup(loadConfig());
     cfg = applyCliOverrides(loadConfig(), args);
     agent = new Agent(cfg);
     if (args.system) agent.setSystemPrompt(args.system);
     loadSkills(agent, args.skill ?? []);
+    await agent.initMcp();
   }
 }
 

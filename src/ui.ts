@@ -227,6 +227,9 @@ export function printBanner(cfg: Config, agent?: Agent): void {
   const toolList = agent
     ? agent.toolNames().join(", ")
     : `read_file, edit_file, write_file, list_dir, find_files, grep${cfg.allowShell ? ", shell" : ""}`;
+  const mcpList = agent?.mcpStatuses() ?? [];
+  const mcpConnected = mcpList.filter((s) => s.status === "connected").length;
+  const mcpTools = agent?.mcpToolCount() ?? 0;
 
   const info = [
     msg.kv("provider", `${theme.cmd(provider)} ${theme.muted("·")} ${theme.muted(cfg.baseUrl)}`, 11),
@@ -235,17 +238,24 @@ export function printBanner(cfg: Config, agent?: Agent): void {
     msg.kv("tools", theme.value(toolList), 11),
     msg.kv("shell", `${shellBadge}${cfg.tokenBudget ? `   ${theme.muted("budget:")} ${theme.gold(fmtCompactNum(cfg.tokenBudget))} tok` : ""}`, 11),
   ];
+  if (mcpList.length > 0) {
+    const mcpSummary =
+      mcpConnected > 0
+        ? `${theme.okBold(`● ${mcpConnected}/${mcpList.length} server`)} ${theme.muted(`(${mcpTools} tools)`)}`
+        : theme.muted(`○ 0/${mcpList.length} server`);
+    info.push(msg.kv("mcp", mcpSummary, 11));
+  }
   console.log(panel("Session & Workspace", info));
   console.log();
   console.log(
     `  ${theme.cmd("/help")} ${theme.muted("commands")}  ${theme.muted("·")}  ` +
+      `${theme.cmd("/mcp")} ${theme.muted("MCP servers")}  ${theme.muted("·")}  ` +
       `${theme.cmd("/limits")} ${theme.muted("sisa limit")}  ${theme.muted("·")}  ` +
-      `${theme.cmd("/usage")} ${theme.muted("tokens")}  ${theme.muted("·")}  ` +
       `${theme.cmd("/tools")} ${theme.muted("tools")}  ${theme.muted("·")}  ` +
       `${theme.cmd("/shell on")} ${theme.muted("shell")}  ${theme.muted("·")}  ` +
       `${theme.cmd("/exit")} ${theme.muted("keluar")}`
   );
-  console.log(theme.muted("  Tip: ketik '/' + Tab untuk autocomplete · siap membaca, mengedit, grep & test kode."));
+  console.log(theme.muted("  Tip: ketik '/' untuk pop-up perintah · ↑↓ pilih · Tab isi · Enter jalankan."));
   console.log();
 }
 
@@ -288,6 +298,10 @@ export function makeStatusBar(agent: Agent): string {
   if (rl?.remainingRequests !== undefined) {
     segs.push(theme.ok(`${rl.remainingRequests} req left`));
   }
+  const mcpCount = agent.mcpStatuses().filter((s) => s.status === "connected").length;
+  if (mcpCount > 0) {
+    segs.push(theme.value(`mcp ${mcpCount}`));
+  }
   segs.push(agent.allowShell() ? theme.ok("shell ●") : theme.muted("shell ○"));
 
   const sep = ` ${theme.muted("│")} `;
@@ -308,7 +322,68 @@ export function format(args: unknown[]): string {
 
 /** Baris petunjuk di dalam kotak input */
 export function inputHint(agent: Agent): string {
-  return ["enter kirim", "/help", "/skills", "/level " + agent.getModelLevel()].join(" · ");
+  return ["ketik / untuk menu", "enter kirim", "/mcp", "/skills", "/level " + agent.getModelLevel()].join(" · ");
+}
+
+export interface SlashCommandItem {
+  cmd: string;
+  args?: string;
+  desc: string;
+  hasArgs?: boolean;
+}
+
+/** Render pop-up daftar slash command di atas kotak input */
+export function renderSlashPopup(
+  items: SlashCommandItem[],
+  selectedIdx: number,
+  maxVisible = 8
+): string[] {
+  if (items.length === 0) return [];
+  const innerW = Math.max(20, termWidth() - 4);
+  const count = Math.min(items.length, Math.max(1, maxVisible));
+  const clamped = Math.max(0, Math.min(selectedIdx, items.length - 1));
+
+  let start = 0;
+  if (items.length > count) {
+    start = Math.max(0, Math.min(clamped - Math.floor(count / 2), items.length - count));
+  }
+  const visible = items.slice(start, start + count);
+
+  const counter = `${clamped + 1}/${items.length}`;
+  const rawTitle = `◆ Slash (${counter}) · ↑↓ pilih · Tab isi · Enter jalan · Esc tutup`;
+  const titleText = displayWidth(rawTitle) > innerW - 4
+    ? `◆ Slash (${counter})`
+    : rawTitle;
+  const titleStyled = theme.title(titleText);
+  const titleLen = displayWidth(titleStyled);
+  const topDashes = Math.max(1, innerW - titleLen - 3);
+  const top = `${theme.border("╭─")} ${titleStyled} ${theme.border("─".repeat(topDashes) + "╮")}`;
+  const bot = theme.border(`╰${"─".repeat(innerW)}╯`);
+
+  const contentW = Math.max(10, innerW - 2);
+  const cmdColW = Math.min(
+    26,
+    Math.max(12, ...visible.map((it) => displayWidth(it.args ? `${it.cmd} ${it.args}` : it.cmd) + 2))
+  );
+
+  const body = visible.map((item, i) => {
+    const idx = start + i;
+    const isSel = idx === clamped;
+    const label = item.args ? `${item.cmd} ${item.args}` : item.cmd;
+    const labelPad = label.padEnd(cmdColW);
+    const descMax = Math.max(4, contentW - 2 - cmdColW - 1);
+    const descFit = displayWidth(item.desc) > descMax ? truncateVisible(item.desc, descMax) : item.desc;
+
+    const line = isSel
+      ? `${theme.brand("▸")} ${chalk.bgHex("#3a1f16").hex(PALETTE.gold).bold(labelPad)} ${theme.text(descFit)}`
+      : `  ${theme.cmd(labelPad)} ${theme.muted(descFit)}`;
+
+    const fitted = displayWidth(line) > contentW ? truncateVisible(line, contentW) : line;
+    const pad = " ".repeat(Math.max(0, contentW - displayWidth(fitted)));
+    return `${theme.border("│")} ${fitted}${pad} ${theme.border("│")}`;
+  });
+
+  return [top, ...body, bot];
 }
 
 export function formatMarkdown(text: string): string {
@@ -445,6 +520,7 @@ export function printHelp(): void {
     ["/compact [n]", "ringkas history lama (simpan n turn terakhir)"],
     ["/model [name|low|high]", "tampilkan atau ganti model aktif dan level"],
     ["/level [low|high]", "level model: low = jawab tanpa tool, high = agent penuh"],
+    ["/mcp [subcmd]", "kelola server MCP (list, add, remove, enable, disable, reload)"],
     ["/skills", "daftar skill di skills/<nama>/SKILL.md"],
     ["/skill <nama>", "muat skill ke system prompt · /skill add <nama> buat baru"],
     ["/system [text]", "tampilkan atau ganti system prompt"],
@@ -483,6 +559,15 @@ export function printStatus(agent: Agent, cfg: Config): void {
     msg.kv("session tok", tokenText),
     msg.kv("coding tools", `${theme.text(`${tools.totalCalls} calls`)} ${theme.muted(`(read ${tools.filesRead}, edit ${tools.filesEdited}, write ${tools.filesWritten}, search ${tools.searches}, shell ${tools.commandsRun})`)}`),
     msg.kv("shell", msg.statusDot(agent.allowShell())),
+    msg.kv(
+      "mcp",
+      (() => {
+        const list = agent.mcpStatuses();
+        if (list.length === 0) return theme.muted("tidak ada server");
+        const ok = list.filter((s) => s.status === "connected").length;
+        return `${ok > 0 ? theme.okBold(`● ${ok}/${list.length}`) : theme.muted(`○ 0/${list.length}`)} ${theme.muted(`(${agent.mcpToolCount()} tools)`)}`;
+      })()
+    ),
   ];
   console.log(panel("Status", body));
   console.log();
@@ -608,10 +693,52 @@ export function printUsage(agent: Agent): void {
 
 export function printTools(agent: Agent): void {
   console.log();
-  const body = agent.toolList().map(
-    (t) => `${theme.cmd(t.name.padEnd(14))}${theme.muted(t.description)}`
+  const list = agent.toolList();
+  const padW = Math.min(30, Math.max(14, ...list.map((t) => t.name.length + 2)));
+  const body = list.map(
+    (t) => `${theme.cmd(t.name.padEnd(padW))}${theme.muted(t.description)}`
   );
-  console.log(panel("Coding Tools", body));
+  console.log(panel(`Tools (${list.length})`, body));
+  console.log();
+}
+
+export function printMcp(agent: Agent, globalConfigFile: string): void {
+  console.log();
+  const servers = agent.mcpStatuses();
+  if (servers.length === 0) {
+    const emptyBody = [
+      theme.muted("Belum ada server MCP terkonfigurasi."),
+      "",
+      `${theme.muted("Tambah stdio:")} ${theme.cmd("/mcp add <nama> <command> [args...]")}`,
+      `${theme.muted("Tambah HTTP:")}  ${theme.cmd("/mcp add <nama> <https://url>")}`,
+      `${theme.muted("Config:")}       ${theme.muted(globalConfigFile)} ${theme.muted("atau")} ${theme.muted(".mcp.json")}`,
+    ];
+    console.log(panel("MCP Servers", emptyBody));
+    console.log();
+    return;
+  }
+
+  const body: string[] = [];
+  for (const s of servers) {
+    const dot =
+      s.status === "connected"
+        ? theme.okBold("● connected")
+        : s.status === "error"
+          ? theme.err("✗ error")
+          : theme.muted("○ disabled");
+    const toolInfo = s.status === "connected" ? theme.value(` (${s.toolCount} tools)`) : "";
+    const srcTag = theme.muted(`[${s.source}]`);
+    body.push(`${theme.cmd(s.name.padEnd(18))} ${dot}${toolInfo} ${srcTag}`);
+    body.push(`  ${theme.muted(`${s.transport}: ${s.target}`)}`);
+    if (s.error) {
+      body.push(`  ${theme.err(s.error)}`);
+    }
+  }
+  body.push("");
+  body.push(
+    theme.muted("Perintah: /mcp add <nama> <cmd|url> · /mcp remove <nama> · /mcp enable|disable <nama> · /mcp reload")
+  );
+  console.log(panel(`MCP Servers (${servers.length})`, body));
   console.log();
 }
 

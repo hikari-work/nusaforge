@@ -1,6 +1,7 @@
 import { readFile, writeFile, readdir, mkdir, stat } from "node:fs/promises";
 import { resolve, dirname, relative } from "node:path";
 import { spawn } from "node:child_process";
+import type { McpManager } from "./mcp";
 
 const MAX_READ_BYTES = 512 * 1024;
 const MAX_READ_LINES = 350;
@@ -27,14 +28,22 @@ export interface ToolRegistryOptions {
 
 export class ToolRegistry {
   private opts: ToolRegistryOptions;
+  private mcp?: McpManager;
 
   constructor(opts: ToolRegistryOptions) {
     this.opts = opts;
   }
 
+  setMcpManager(mcp?: McpManager): void {
+    this.mcp = mcp;
+  }
+
   names(): string[] {
     const v = ["read_file", "edit_file", "write_file", "list_dir", "find_files", "grep"];
     if (this.opts.allowShell) v.push("shell");
+    if (this.mcp) {
+      for (const t of this.mcp.getTools()) v.push(t.fnName);
+    }
     return v;
   }
 
@@ -160,6 +169,18 @@ export class ToolRegistry {
         },
       });
     }
+    if (this.mcp) {
+      for (const t of this.mcp.getTools()) {
+        tools.push({
+          type: "function",
+          function: {
+            name: t.fnName,
+            description: t.description,
+            parameters: t.parameters,
+          },
+        });
+      }
+    }
     return tools;
   }
 
@@ -199,6 +220,9 @@ export class ToolRegistry {
           return await runShell(args.cmd, this.opts.cwd);
         }
         default:
+          if (this.mcp?.hasTool(name)) {
+            return await this.mcp.callTool(name, args);
+          }
           return `unknown tool: ${name}`;
       }
     } catch (e: any) {
