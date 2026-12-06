@@ -31,6 +31,7 @@ export interface SpawnRequest {
   prompt: string;
   agent?: string;
   background?: boolean;
+  fork?: boolean;
 }
 
 /** Jembatan ke orchestrator, disuntik supaya tools tidak mengimpor Agent (hindari siklus) */
@@ -235,6 +236,7 @@ export class ToolRegistry {
                 description: "Agent definition name from .nusa-forge/agents/<name>.md",
               },
               background: { type: "boolean", description: "Run without waiting (default false)" },
+              fork: { type: "boolean", description: "Inherit the parent's message history" },
             },
             required: ["description", "prompt"],
           },
@@ -328,6 +330,7 @@ export class ToolRegistry {
             prompt: args.prompt,
             agent: typeof args.agent === "string" ? args.agent : undefined,
             background: args.background === true,
+            fork: args.fork === true,
           });
         }
         case "send_message": {

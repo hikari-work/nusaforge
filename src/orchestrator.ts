@@ -63,6 +63,10 @@ export class Orchestrator {
     if (req.agent && !def) return `error: agent '${req.agent}' tidak ditemukan`;
     const name = this.uniqueName(def?.name ?? slug(req.description));
     const child = await this.makeAgent(def);
+    if (req.fork) {
+      child.inheritHistory(parent.messagesList());
+      if (def?.system) child.setSystemPrompt(def.system);
+    }
     if (depth + 1 < MAX_DEPTH) child.attachOrchestrator(this, depth + 1);
     const handle: Handle = {
       name,
