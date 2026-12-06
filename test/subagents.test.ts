@@ -152,4 +152,46 @@ describe("subagent", () => {
     const sent = orch.bridgeFor(agent, 0).send("tidak-ada", "hai");
     expect(sent).toContain("tidak ditemukan");
   });
+
+  test("beberapa tool call dalam satu balasan, hasilnya berurutan sesuai id", async () => {
+    let toolIds: string[] = [];
+    script = [
+      () => ({
+        role: "assistant",
+        content: null,
+        tool_calls: [
+          { id: "c1", type: "function", function: { name: "list_agents", arguments: "{}" } },
+          { id: "c2", type: "function", function: { name: "list_agents", arguments: "{}" } },
+        ],
+      }),
+      (b) => {
+        toolIds = (b.messages ?? [])
+          .filter((m: any) => m.role === "tool")
+          .map((m: any) => m.tool_call_id);
+        return { role: "assistant", content: "ok" };
+      },
+    ];
+    const agent = new Agent(config);
+    agent.attachOrchestrator(new Orchestrator(config, process.cwd()));
+
+    expect(await agent.run("jalan")).toBe("ok");
+    expect(toolIds).toEqual(["c1", "c2"]);
+  });
+
+  test("fork mewarisi history parent ke anak", async () => {
+    let childSawParent = false;
+    script = [
+      () => toolCall("task", { description: "forked", prompt: "lanjut", fork: true }),
+      (b) => {
+        childSawParent = (b.messages ?? []).some((m: any) => m.content === "mulai");
+        return { role: "assistant", content: "anak-selesai" };
+      },
+      () => ({ role: "assistant", content: "induk-selesai" }),
+    ];
+    const agent = new Agent(config);
+    agent.attachOrchestrator(new Orchestrator(config, process.cwd()));
+
+    expect(await agent.run("mulai")).toBe("induk-selesai");
+    expect(childSawParent).toBe(true);
+  });
 });
