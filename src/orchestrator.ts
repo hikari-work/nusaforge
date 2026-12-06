@@ -3,7 +3,10 @@ import type { Config } from "./config";
 import { readAgent, listAgents, type AgentDefinition } from "./agents";
 import type { AgentBridge, SpawnRequest } from "./tools";
 
-type Status = "running" | "done" | "error";
+type Status = "running" | "done" | "error" | "cancelled";
+
+// root = depth 1; anak pada depth 2 tidak diberi bridge, jadi rekursi berhenti
+const MAX_DEPTH = 2;
 
 interface Handle {
   name: string;
@@ -13,6 +16,8 @@ interface Handle {
   busy: boolean;
   report?: string;
   parent?: Agent;
+  depth: number;
+  controller?: AbortController;
 }
 
 function slug(s: string): string {
@@ -25,16 +30,16 @@ function slug(s: string): string {
   );
 }
 
-/** Spawn dan lacak subagent; anak tidak diberi bridge, jadi tidak bisa spawn lagi */
 export class Orchestrator {
   private handles = new Map<string, Handle>();
 
   constructor(private cfg: Config, private cwd: string) {}
 
-  bridgeFor(owner: Agent): AgentBridge {
+  bridgeFor(owner: Agent, depth: number): AgentBridge {
     return {
-      task: (req) => this.task(req, owner),
+      task: (req) => this.task(req, owner, depth),
       send: (to, msg) => this.send(to, msg, owner),
+      cancel: (to) => this.cancel(to),
       list: () => this.list(),
     };
   }
@@ -53,11 +58,12 @@ export class Orchestrator {
     }));
   }
 
-  async task(req: SpawnRequest, parent: Agent): Promise<string> {
+  async task(req: SpawnRequest, parent: Agent, depth: number): Promise<string> {
     const def = req.agent ? readAgent(this.cwd, req.agent) : undefined;
     if (req.agent && !def) return `error: agent '${req.agent}' tidak ditemukan`;
     const name = this.uniqueName(def?.name ?? slug(req.description));
-    const child = this.makeAgent(def);
+    const child = await this.makeAgent(def);
+    if (depth + 1 < MAX_DEPTH) child.attachOrchestrator(this, depth + 1);
     const handle: Handle = {
       name,
       description: req.description,
@@ -65,6 +71,7 @@ export class Orchestrator {
       status: "running",
       busy: true,
       parent,
+      depth,
     };
     this.handles.set(name, handle);
 
@@ -73,16 +80,23 @@ export class Orchestrator {
       return `subagent '${name}' berjalan di background (cek list_agents / kirim lewat send_message)`;
     }
 
+    handle.controller = new AbortController();
+    const signal = handle.controller.signal;
     try {
-      const out = await child.run(req.prompt, (line) => console.error(`[${name}]${line}`));
+      const out = await child.run(req.prompt, (line) => console.error(`[${name}]${line}`), signal);
       handle.status = "done";
       handle.report = out;
       handle.busy = false;
       return out;
     } catch (e: any) {
+      handle.busy = false;
+      if (signal.aborted) {
+        handle.status = "cancelled";
+        handle.report = "dibatalkan";
+        throw new Error("aborted");
+      }
       handle.status = "error";
       handle.report = `error: ${e.message}`;
-      handle.busy = false;
       throw e;
     } finally {
       parent.absorb(child);
@@ -101,11 +115,22 @@ export class Orchestrator {
     return `pesan dikirim ke subagent '${to}'`;
   }
 
+  cancel(to: string): string {
+    const handle = this.handles.get(to);
+    if (!handle) return `error: subagent '${to}' tidak ditemukan (lihat list_agents)`;
+    if (!handle.busy) return `subagent '${to}' sudah ${handle.status}`;
+    handle.controller?.abort();
+    return `subagent '${to}' dibatalkan`;
+  }
+
   private startRun(handle: Handle, input: string): void {
     handle.busy = true;
     handle.status = "running";
+    const controller = new AbortController();
+    handle.controller = controller;
+    const signal = controller.signal;
     handle.agent
-      .run(input, (line) => console.error(`[${handle.name}]${line}`))
+      .run(input, (line) => console.error(`[${handle.name}]${line}`), signal)
       .then((out) => {
         handle.status = "done";
         handle.report = out;
@@ -114,19 +139,25 @@ export class Orchestrator {
         handle.parent?.queueMessage(`[subagent ${handle.name} selesai]\n${out}`);
       })
       .catch((e: any) => {
-        handle.status = "error";
-        handle.report = `error: ${e.message}`;
         handle.busy = false;
+        if (signal.aborted) {
+          handle.status = "cancelled";
+          handle.report = "dibatalkan";
+        } else {
+          handle.status = "error";
+          handle.report = `error: ${e.message}`;
+        }
         handle.parent?.absorb(handle.agent);
       });
   }
 
-  private makeAgent(def?: AgentDefinition): Agent {
+  private async makeAgent(def?: AgentDefinition): Promise<Agent> {
     const agent = new Agent({ ...this.cfg });
     if (def?.system) agent.setSystemPrompt(def.system);
     if (def?.model) agent.setModel(def.model);
     if (def?.maxIterations) agent.setMaxIterations(def.maxIterations);
     if (def?.tools) agent.setAllowedTools(def.tools);
+    if (def?.mcp) await agent.initMcp();
     return agent;
   }
 

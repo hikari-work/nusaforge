@@ -8,6 +8,8 @@ export interface AgentDefinition {
   tools?: string[];
   model?: string;
   maxIterations?: number;
+  /** izinkan subagent memakai server MCP dari config */
+  mcp?: boolean;
   /** isi body file dijadikan system prompt subagent */
   system?: string;
   file: string;
@@ -61,6 +63,7 @@ export function listAgents(cwd: string): AgentDefinition[] {
         tools: tools && tools.length > 0 ? tools : undefined,
         model: meta.model || undefined,
         maxIterations: Number.isFinite(maxIter) && maxIter >= 1 ? Math.floor(maxIter) : undefined,
+        mcp: meta.mcp === "true" || undefined,
         system: body.trim() || undefined,
         file: resolve(file),
       });

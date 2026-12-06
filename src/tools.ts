@@ -37,10 +37,11 @@ export interface SpawnRequest {
 export interface AgentBridge {
   task(req: SpawnRequest): Promise<string>;
   send(to: string, message: string): string;
+  cancel(to: string): string;
   list(): Array<{ name: string; description: string; status: string; report?: string }>;
 }
 
-const BRIDGE_TOOLS = ["task", "send_message", "list_agents"] as const;
+const BRIDGE_TOOLS = ["task", "send_message", "cancel_agent", "list_agents"] as const;
 
 export class ToolRegistry {
   private opts: ToolRegistryOptions;
@@ -257,6 +258,18 @@ export class ToolRegistry {
       tools.push({
         type: "function",
         function: {
+          name: "cancel_agent",
+          description: "Stop a running subagent.",
+          parameters: {
+            type: "object",
+            properties: { to: { type: "string", description: "Subagent name" } },
+            required: ["to"],
+          },
+        },
+      });
+      tools.push({
+        type: "function",
+        function: {
           name: "list_agents",
           description: "List subagents spawned in this session with their status.",
           parameters: { type: "object", properties: {} },
@@ -266,7 +279,7 @@ export class ToolRegistry {
     return tools.filter((t) => this.permits((t as { function: { name: string } }).function.name));
   }
 
-  async execute(name: string, argsJson: string): Promise<string> {
+  async execute(name: string, argsJson: string, signal?: AbortSignal): Promise<string> {
     if (!this.permits(name)) return `unknown tool: ${name}`;
     let args: Record<string, unknown> = {};
     if (argsJson && argsJson.trim() !== "") {
@@ -300,7 +313,7 @@ export class ToolRegistry {
           if (typeof args.cmd !== "string" || !args.cmd.trim()) {
             return "error: 'cmd' must be a non-empty string";
           }
-          return await runShell(args.cmd, this.opts.cwd);
+          return await runShell(args.cmd, this.opts.cwd, signal);
         }
         case "task": {
           if (!this.bridge) return "task tool unavailable";
@@ -323,6 +336,11 @@ export class ToolRegistry {
             return "error: 'to' and 'message' are required";
           }
           return this.bridge.send(args.to, args.message);
+        }
+        case "cancel_agent": {
+          if (!this.bridge) return "cancel_agent tool unavailable";
+          if (typeof args.to !== "string") return "error: 'to' is required";
+          return this.bridge.cancel(args.to);
         }
         case "list_agents": {
           if (!this.bridge) return "list_agents tool unavailable";
@@ -576,8 +594,12 @@ function capOutput(s: string): string {
   return s.slice(0, MAX_SHELL_OUTPUT) + `\n... (truncated ${s.length - MAX_SHELL_OUTPUT} chars)`;
 }
 
-function runShell(cmd: string, cwd: string): Promise<string> {
+function runShell(cmd: string, cwd: string, signal?: AbortSignal): Promise<string> {
   return new Promise((resolvePromise) => {
+    if (signal?.aborted) {
+      resolvePromise("aborted");
+      return;
+    }
     const isWin = process.platform === "win32";
     const proc = isWin
       ? spawn("cmd.exe", ["/c", cmd], { cwd, windowsHide: true })
@@ -587,11 +609,19 @@ function runShell(cmd: string, cwd: string): Promise<string> {
     let err = "";
     let settled = false;
     let timedOut = false;
+    let aborted = false;
+
+    const onAbort = () => {
+      aborted = true;
+      proc.kill();
+    };
+    signal?.addEventListener("abort", onAbort);
 
     const done = (msg: string) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
       resolvePromise(msg);
     };
 
@@ -603,7 +633,11 @@ function runShell(cmd: string, cwd: string): Promise<string> {
     proc.stdout.on("data", (d) => (out += d.toString()));
     proc.stderr.on("data", (d) => (err += d.toString()));
     proc.on("close", (code) => {
-      const prefix = timedOut ? `timeout after ${SHELL_TIMEOUT_MS / 1000}s, ` : "";
+      const prefix = aborted
+        ? "aborted, "
+        : timedOut
+          ? `timeout after ${SHELL_TIMEOUT_MS / 1000}s, `
+          : "";
       done(`${prefix}exit: ${code}\n--stdout--\n${capOutput(out)}\n--stderr--\n${capOutput(err)}`);
     });
     proc.on("error", (e) => done(`spawn error: ${e.message}`));

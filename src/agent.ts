@@ -148,9 +148,12 @@ export class Agent {
   allowShell(): boolean { return this.tools.names().includes("shell"); }
   setAllowShell(enabled: boolean): void { this.tools.setAllowShell(enabled); }
   setAllowedTools(names?: string[]): void { this.tools.setAllowedTools(names); }
-  /** Sambungkan orchestrator: agent ini bisa memakai tool task/send_message/list_agents */
-  attachOrchestrator(orch: { bridgeFor(owner: Agent): AgentBridge }): void {
-    this.tools.setBridge(orch.bridgeFor(this));
+  /** Sambungkan orchestrator; depth 1 = root. Anak dapat bridge hanya bila depth + 1 < MAX_DEPTH */
+  attachOrchestrator(
+    orch: { bridgeFor(owner: Agent, depth: number): AgentBridge },
+    depth = 1
+  ): void {
+    this.tools.setBridge(orch.bridgeFor(this, depth));
   }
   subagents(): Array<{ name: string; description: string; status: string; report?: string }> {
     return this.tools.bridgeList();
@@ -340,10 +343,10 @@ export class Agent {
   }
 
   /** Kirim request; kalau provider menolak karena context, pangkas lalu coba lagi */
-  private async chatWithOverflowRetry(schema: unknown[]): Promise<ChatResult> {
+  private async chatWithOverflowRetry(schema: unknown[], signal?: AbortSignal): Promise<ChatResult> {
     for (let attempt = 0; ; attempt++) {
       try {
-        return await this.client.chatWithUsage(this.model, this.messages, schema);
+        return await this.client.chatWithUsage(this.model, this.messages, schema, signal);
       } catch (e) {
         if (attempt >= 3 || !isContextOverflowError(e) || !this.shrinkContext()) throw e;
         console.error(
@@ -355,7 +358,8 @@ export class Agent {
 
   async run(
     userInput: string,
-    onToolCall?: (line: string) => void
+    onToolCall?: (line: string) => void,
+    signal?: AbortSignal
   ): Promise<string> {
     const savedLen = this.messages.length;
     this.messages.push({ role: "user", content: userInput });
@@ -366,8 +370,9 @@ export class Agent {
 
     try {
       for (let i = 0; i < maxIter; i++) {
+        if (signal?.aborted) throw new Error("aborted");
         this.drainInbox();
-        const { message: reply, usage, rateLimit } = await this.chatWithOverflowRetry(schema);
+        const { message: reply, usage, rateLimit } = await this.chatWithOverflowRetry(schema, signal);
         if (rateLimit) this.lastRateLimit = rateLimit;
         turn.requests += 1;
         if (usage) {
@@ -403,7 +408,7 @@ export class Agent {
           if (onToolCall) onToolCall(logLine);
           else console.error(logLine);
 
-          const result = await this.tools.execute(fnName, fnArgs);
+          const result = await this.tools.execute(fnName, fnArgs, signal);
           this.messages.push({
             role: "tool",
             tool_call_id: call.id,
