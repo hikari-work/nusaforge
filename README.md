@@ -1,30 +1,30 @@
 # NusaForge
 
-\<p align="center">
-&#x20; \<strong>AI Coding Agent CLI Berbahasa Indonesia.\</strong>\<br>
-&#x20; Terminal UI yang rapi, tool calling, MCP, skill, dan dukungan endpoint LLM apa pun yang kompatibel dengan OpenAI.
-\</p>
+<p align="center">
+  <strong>AI Coding Agent CLI Berbahasa Indonesia.</strong><br>
+  Terminal UI yang rapi, tool calling, MCP, skill, dan dukungan endpoint LLM apa pun yang kompatibel dengan OpenAI.
+</p>
 
-\<p align="center">
-&#x20; \<a href="[https://www.npmjs.com/package/nusaforge](https://www.npmjs.com/package/nusaforge)">\<img alt="npm version" src="[https://img.shields.io/npm/v/nusaforge?style=flat-square&logo=npm&logoColor=white](https://img.shields.io/npm/v/nusaforge?style=flat-square\&logo=npm\&logoColor=white)">\</a>
-&#x20; \<a href="[https://www.npmjs.com/package/nusaforge](https://www.npmjs.com/package/nusaforge)">\<img alt="npm downloads" src="[https://img.shields.io/npm/dm/nusaforge?style=flat-square&logo=npm&logoColor=white](https://img.shields.io/npm/dm/nusaforge?style=flat-square\&logo=npm\&logoColor=white)">\</a>
-&#x20; \<a href="[https://www.npmjs.com/package/nusaforge](https://www.npmjs.com/package/nusaforge)">\<img alt="npm total downloads" src="[https://img.shields.io/npm/dt/nusaforge?style=flat-square&logo=npm&logoColor=white](https://img.shields.io/npm/dt/nusaforge?style=flat-square\&logo=npm\&logoColor=white)">\</a>
-&#x20; \<a href="[https://github.com/lordwanz/nusaforge](https://github.com/lordwanz/nusaforge)">\<img alt="GitHub stars" src="[https://img.shields.io/github/stars/lordwanz/nusaforge?style=flat-square&logo=github](https://img.shields.io/github/stars/lordwanz/nusaforge?style=flat-square\&logo=github)">\</a>
-&#x20; \<a href="[https://github.com/lordwanz/nusaforge/network/members](https://github.com/lordwanz/nusaforge/network/members)">\<img alt="GitHub forks" src="[https://img.shields.io/github/forks/lordwanz/nusaforge?style=flat-square&logo=github](https://img.shields.io/github/forks/lordwanz/nusaforge?style=flat-square\&logo=github)">\</a>
-&#x20; \<a href="[https://github.com/lordwanz/nusaforge/issues](https://github.com/lordwanz/nusaforge/issues)">\<img alt="GitHub issues" src="[https://img.shields.io/github/issues/lordwanz/nusaforge?style=flat-square&logo=github](https://img.shields.io/github/issues/lordwanz/nusaforge?style=flat-square\&logo=github)">\</a>
-&#x20; \<a href="[https://github.com/lordwanz/nusaforge/pulls](https://github.com/lordwanz/nusaforge/pulls)">\<img alt="GitHub pull requests" src="[https://img.shields.io/github/issues-pr/lordwanz/nusaforge?style=flat-square&logo=github](https://img.shields.io/github/issues-pr/lordwanz/nusaforge?style=flat-square\&logo=github)">\</a>
-&#x20; \<a href="[https://github.com/lordwanz/nusaforge/commits/main](https://github.com/lordwanz/nusaforge/commits/main)">\<img alt="GitHub last commit" src="[https://img.shields.io/github/last-commit/lordwanz/nusaforge?style=flat-square&logo=github](https://img.shields.io/github/last-commit/lordwanz/nusaforge?style=flat-square\&logo=github)">\</a>
-&#x20; \<a href="[https://github.com/lordwanz/nusaforge/blob/main/LICENSE](https://github.com/lordwanz/nusaforge/blob/main/LICENSE)">\<img alt="license" src="[https://img.shields.io/github/license/lordwanz/nusaforge?style=flat-square](https://img.shields.io/github/license/lordwanz/nusaforge?style=flat-square)">\</a>
-&#x20; \<a href="[https://bun.sh](https://bun.sh)">\<img alt="runtime Bun" src="[https://img.shields.io/badge/runtime-Bun%20%3E%3D%201.1-F472B6?style=flat-square&logo=bun&logoColor=white](https://img.shields.io/badge/runtime-Bun%20%3E%3D%201.1-F472B6?style=flat-square\&logo=bun\&logoColor=white)">\</a>
-&#x20; \<a href="[https://www.typescriptlang.org/](https://www.typescriptlang.org/)">\<img alt="TypeScript" src="[https://img.shields.io/badge/TypeScript-supported-3178C6?style=flat-square&logo=typescript&logoColor=white](https://img.shields.io/badge/TypeScript-supported-3178C6?style=flat-square\&logo=typescript\&logoColor=white)">\</a>
-&#x20; \<a href="[https://modelcontextprotocol.io/](https://modelcontextprotocol.io/)">\<img alt="MCP" src="[https://img.shields.io/badge/MCP-integration-8A63D2?style=flat-square](https://img.shields.io/badge/MCP-integration-8A63D2?style=flat-square)">\</a>
-&#x20; \<img alt="Language" src="[https://img.shields.io/badge/language-Indonesia-168A45?style=flat-square](https://img.shields.io/badge/language-Indonesia-168A45?style=flat-square)">
-&#x20; \<img alt="Open Source" src="[https://img.shields.io/badge/Open%20Source-Yes-168A45?style=flat-square](https://img.shields.io/badge/Open%20Source-Yes-168A45?style=flat-square)">
-\</p>
+<p align="center">
+  <a href="https://www.npmjs.com/package/nusaforge"><img alt="npm version" src="https://img.shields.io/npm/v/nusaforge?style=flat-square&logo=npm&logoColor=white"></a>
+  <a href="https://www.npmjs.com/package/nusaforge"><img alt="npm downloads" src="https://img.shields.io/npm/dm/nusaforge?style=flat-square&logo=npm&logoColor=white"></a>
+  <a href="https://www.npmjs.com/package/nusaforge"><img alt="npm total downloads" src="https://img.shields.io/npm/dt/nusaforge?style=flat-square&logo=npm&logoColor=white"></a>
+  <a href="https://github.com/lordwanz/nusaforge"><img alt="GitHub stars" src="https://img.shields.io/github/stars/lordwanz/nusaforge?style=flat-square&logo=github"></a>
+  <a href="https://github.com/lordwanz/nusaforge/network/members"><img alt="GitHub forks" src="https://img.shields.io/github/forks/lordwanz/nusaforge?style=flat-square&logo=github"></a>
+  <a href="https://github.com/lordwanz/nusaforge/issues"><img alt="GitHub issues" src="https://img.shields.io/github/issues/lordwanz/nusaforge?style=flat-square&logo=github"></a>
+  <a href="https://github.com/lordwanz/nusaforge/pulls"><img alt="GitHub pull requests" src="https://img.shields.io/github/issues-pr/lordwanz/nusaforge?style=flat-square&logo=github"></a>
+  <a href="https://github.com/lordwanz/nusaforge/commits/main"><img alt="GitHub last commit" src="https://img.shields.io/github/last-commit/lordwanz/nusaforge?style=flat-square&logo=github"></a>
+  <a href="https://github.com/lordwanz/nusaforge/blob/main/LICENSE"><img alt="license" src="https://img.shields.io/github/license/lordwanz/nusaforge?style=flat-square"></a>
+  <a href="https://bun.sh"><img alt="runtime Bun" src="https://img.shields.io/badge/runtime-Bun%20%3E%3D%201.1-F472B6?style=flat-square&logo=bun&logoColor=white"></a>
+  <a href="https://www.typescriptlang.org/"><img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-supported-3178C6?style=flat-square&logo=typescript&logoColor=white"></a>
+  <a href="https://modelcontextprotocol.io/"><img alt="MCP" src="https://img.shields.io/badge/MCP-integration-8A63D2?style=flat-square"></a>
+  <img alt="Language" src="https://img.shields.io/badge/language-Indonesia-168A45?style=flat-square">
+  <img alt="Open Source" src="https://img.shields.io/badge/Open%20Source-Yes-168A45?style=flat-square">
+</p>
 
-\<p align="center">
-&#x20; \<img src="[https://raw.githubusercontent.com/lordwanz/nusaforge/main/assets/6098129850200691359.jpg](https://raw.githubusercontent.com/lordwanz/nusaforge/main/assets/6098129850200691359.jpg)" alt="Demo antarmuka NusaForge" width="900">
-\</p>
+<p align="center">
+  <img src="https://raw.githubusercontent.com/lordwanz/nusaforge/main/assets/6098129850200691359.jpg" alt="Demo antarmuka NusaForge" width="900">
+</p>
 
 ## Daftar isi
 
@@ -75,15 +75,17 @@ Cocok untuk provider apa pun yang menyediakan endpoint `/chat/completions` yang 
 
 Menampilkan antarmuka utama NusaForge, termasuk terminal UI, percakapan AI, dan status bar.
 
-\<p align="center">
-&#x20; \<img src="[https://raw.githubusercontent.com/lordwanz/nusaforge/main/assets/6098129850200691359.jpg](https://raw.githubusercontent.com/lordwanz/nusaforge/main/assets/6098129850200691359.jpg)" alt="Demo NusaForge Terminal Interface" width="900">
-\</p>
+<p align="center">
+  <img src="https://raw.githubusercontent.com/lordwanz/nusaforge/main/assets/6098129850200691359.jpg" alt="Demo NusaForge Terminal Interface" width="900">
+</p>
 
 ### 2. Slash Command Popup
 
 Menampilkan popup interaktif untuk mencari dan memilih slash command.
 
-\<p align="center">   \<img src="[https://raw.githubusercontent.com/lordwanz/nusaforge/main/assets/6100541259589033571.jpg](https://raw.githubusercontent.com/lordwanz/nusaforge/main/assets/6100541259589033571.jpg)" alt="Demo NusaForge Slash Command Popup" width="900"> \</p>
+<p align="center">
+  <img src="https://raw.githubusercontent.com/lordwanz/nusaforge/main/assets/6100541259589033571.jpg" alt="Demo NusaForge Slash Command Popup" width="900">
+</p>
 
 ## Instalasi
 
@@ -92,13 +94,13 @@ Prasyarat: [Bun](https://bun.sh) versi 1.1 atau lebih baru.
 **Global lewat npm:**
 
 ```bash
-npm install -g nusa-forge
+npm install -g nusaforge
 ```
 
 **Atau lewat Bun:**
 
 ```bash
-bun add -g nusa-forge
+bun add -g nusaforge
 ```
 
 **Dari source:**
@@ -298,7 +300,7 @@ Server MCP dapat menyediakan berbagai kemampuan seperti:
 
 > Ketersediaan integrasi bergantung pada server MCP dan implementasi NusaForge.
 
-Dokumentasi protokol: [https://modelcontextprotocol.io/](https://modelcontextprotocol.io/)
+Dokumentasi protokol: https://modelcontextprotocol.io/
 
 ## Slash command
 
@@ -387,6 +389,7 @@ src/
   agent.ts    agent loop, level, skill, usage
   client.ts   HTTP client provider OpenAI-compatible
   tools.ts    implementasi tool
+  mcp.ts      koneksi dan integrasi MCP
   ui.ts       sticky screen, panel, status bar, formatting
   theme.ts    palet warna dan token styling
   config.ts   load/save config
@@ -402,7 +405,7 @@ MIT. Lihat [LICENSE](https://github.com/lordwanz/nusaforge/blob/main/LICENSE).
 
 ## Tautan
 
-- npm: [https://www.npmjs.com/package/nusaforge](https://www.npmjs.com/package/nusaforge)
-- GitHub: [https://github.com/lordwanz/nusaforge](https://github.com/lordwanz/nusaforge)
-- Issues: [https://github.com/lordwanz/nusaforge/issues](https://github.com/lordwanz/nusaforge/issues)
-- MCP Documentation: [https://modelcontextprotocol.io/](https://modelcontextprotocol.io/)
+- npm: https://www.npmjs.com/package/nusaforge
+- GitHub: https://github.com/lordwanz/nusaforge
+- Issues: https://github.com/lordwanz/nusaforge/issues
+- MCP Documentation: https://modelcontextprotocol.io/
