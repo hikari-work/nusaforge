@@ -1,6 +1,6 @@
 {
   "name": "nusaforge",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "AI coding agent CLI, Nusantara style",
   "license": "MIT",
   "author": "lordwanz",
@@ -38,7 +38,8 @@
     "start": "bun run src/index.ts",
     "setup": "bun run src/index.ts setup",
     "build": "bun build --compile --minify src/index.ts --outfile dist/nusa-forge",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
   },
   "dependencies": {
     "chalk": "^5.3.0",

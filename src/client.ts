@@ -108,6 +108,69 @@ export class LLMClient {
     const usage = parseUsage(data?.usage);
     return { message: out, usage, rateLimit };
   }
+
+  /** Daftar model + context window dari GET /models; error kalau provider tidak mendukung */
+  async listModels(): Promise<Map<string, number>> {
+    const headers: Record<string, string> = {};
+    if (this.apiKey && this.apiKey !== "local") {
+      headers.Authorization = `Bearer ${this.apiKey}`;
+    }
+    const res = await fetch(`${this.baseUrl}/models`, {
+      headers,
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) throw new Error(`models ${res.status}`);
+    return parseModelCatalog(await res.json());
+  }
+}
+
+/** Ambil id model dan context window dari bentuk respons /models yang berbeda-beda */
+export function parseModelCatalog(data: any): Map<string, number> {
+  const list = Array.isArray(data?.data)
+    ? data.data
+    : Array.isArray(data?.models)
+      ? data.models
+      : Array.isArray(data)
+        ? data
+        : [];
+  const out = new Map<string, number>();
+  for (const item of list) {
+    if (!item || typeof item !== "object") continue;
+    const id =
+      typeof item.id === "string"
+        ? item.id
+        : typeof item.name === "string"
+          ? item.name
+          : typeof item.model === "string"
+            ? item.model
+            : undefined;
+    if (!id) continue;
+    const window = contextWindowOf(item);
+    if (window) out.set(id.toLowerCase(), window);
+  }
+  return out;
+}
+
+function contextWindowOf(m: any): number | undefined {
+  const candidates = [
+    m.context_length,
+    m.context_window,
+    m.max_input_tokens,
+    m.max_context_tokens,
+    m.max_context_length,
+    m.limit?.context,
+    m.top_provider?.context_length,
+    m.top_provider?.context_window,
+    m.meta?.context_length,
+    m.details?.context_length,
+  ];
+  for (const raw of candidates) {
+    const n = typeof raw === "string" ? Number(raw) : raw;
+    if (typeof n === "number" && Number.isFinite(n) && n >= 1024) {
+      return Math.floor(n);
+    }
+  }
+  return undefined;
 }
 
 function parseRateLimit(headers: Headers): RateLimitInfo | undefined {

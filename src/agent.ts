@@ -64,15 +64,26 @@ export function guessContextLimit(model: string): number {
   if (m.includes("gemini-2") || m.includes("gemini-1.5") || m.includes("gpt-4.1")) {
     return 1_000_000;
   }
-  if (m.includes("claude-")) return 200_000;
+  if (m.includes("claude")) {
+    if (m.includes("fable")) return 1_000_000;
+    // versi diambil dari dua angka pertama: claude-3-5, claude-sonnet-4-6, claude-sonnet-5-5
+    const nums = m.match(/\d+/g)?.map(Number) ?? [];
+    const major = nums[0] ?? 0;
+    const minor = nums[1] ?? 0;
+    return major >= 5 || (major === 4 && minor >= 6) ? 1_000_000 : 200_000;
+  }
   if (m.includes("o1") || m.includes("o3") || m.includes("o4") || m.includes("gpt-4o")) {
     return 128_000;
   }
-  if (m.includes("deepseek")) return 64_000;
+  if (m.includes("deepseek")) {
+    return m.includes("v4") || m.includes("flash") || m.includes("pro") ? 1_000_000 : 128_000;
+  }
   if (m.includes("llama-3.3") || m.includes("llama-3.1") || m.includes("llama3.2")) {
     return 128_000;
   }
-  if (m.includes("qwen")) return 32_768;
+  if (m.includes("qwen")) {
+    return m.includes("qwen-max") ? 32_768 : 131_072;
+  }
   return 128_000;
 }
 
@@ -84,6 +95,8 @@ export class Agent {
   private level: ModelLevel;
   private maxIterations: number;
   private customContextLimit?: number;
+  private modelCatalog?: Map<string, number>;
+  private catalogLoaded = false;
   private tokenBudget?: number;
   private lastUsage: UsageStats = emptyUsage();
   private sessionUsage: UsageStats = emptyUsage();
@@ -133,6 +146,17 @@ export class Agent {
   async initMcp(): Promise<McpServerStatus[]> {
     return await this.mcp.connectAll(process.cwd(), this.mcpConfig);
   }
+  /** Muat context window dari /models sekali; provider tanpa /models tetap pakai heuristik */
+  async loadModelCatalog(): Promise<void> {
+    if (this.catalogLoaded) return;
+    this.catalogLoaded = true;
+    try {
+      const catalog = await this.client.listModels();
+      if (catalog.size > 0) this.modelCatalog = catalog;
+    } catch {
+      // diamkan: endpoint /models opsional
+    }
+  }
   async reloadMcp(): Promise<McpServerStatus[]> {
     return await this.mcp.connectAll(process.cwd(), this.mcpConfig);
   }
@@ -148,7 +172,26 @@ export class Agent {
   /** low = satu panggilan, tanpa tool; high = agent penuh (max iterasi dari config) */
   getMaxIterations(): number { return this.level === "low" ? 1 : this.maxIterations; }
   setMaxIterations(n: number): void { this.maxIterations = Math.max(1, Math.floor(n)); }
-  getContextLimit(): number { return this.customContextLimit ?? guessContextLimit(this.model); }
+  /** Urutan: override config, katalog /models, lalu heuristik nama model */
+  getContextLimit(): number {
+    return this.customContextLimit ?? this.catalogLimit(this.model) ?? guessContextLimit(this.model);
+  }
+  private catalogLimit(model: string): number | undefined {
+    const cat = this.modelCatalog;
+    if (!cat) return undefined;
+    const m = model.toLowerCase();
+    const direct = cat.get(m);
+    if (direct) return direct;
+    // gateway bisa memakai prefix, mis. openrouter/anthropic/claude-...
+    const base = m.includes("/") ? m.slice(m.lastIndexOf("/") + 1) : m;
+    const byBase = cat.get(base);
+    if (byBase) return byBase;
+    for (const [id, limit] of cat) {
+      const idBase = id.includes("/") ? id.slice(id.lastIndexOf("/") + 1) : id;
+      if (idBase === base) return limit;
+    }
+    return undefined;
+  }
   setContextLimit(n: number | undefined): void { this.customContextLimit = n; }
   getTokenBudget(): number | undefined { return this.tokenBudget; }
   setTokenBudget(n: number | undefined): void { this.tokenBudget = n; }
