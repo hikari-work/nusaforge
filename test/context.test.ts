@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { guessContextLimit } from "../src/agent";
-import { parseModelCatalog } from "../src/client";
+import { isContextOverflowError, parseModelCatalog } from "../src/client";
 
 describe("guessContextLimit", () => {
   const cases: Array<[string, number]> = [
@@ -41,5 +41,33 @@ describe("parseModelCatalog", () => {
   test("model without metadata is skipped", () => {
     const m = parseModelCatalog({ data: [{ id: "d/four" }] });
     expect(m.has("d/four")).toBe(false);
+  });
+  test("camelCase dan max_model_len", () => {
+    const m = parseModelCatalog({
+      data: [
+        { id: "e/five", contextLength: 65_536 },
+        { id: "f/six", contextWindow: 200_000 },
+        { id: "g/seven", max_model_len: 32_768 },
+      ],
+    });
+    expect(m.get("e/five")).toBe(65_536);
+    expect(m.get("f/six")).toBe(200_000);
+    expect(m.get("g/seven")).toBe(32_768);
+  });
+});
+
+describe("isContextOverflowError", () => {
+  test("pesan context window dianggap overflow", () => {
+    const e = new Error(
+      "LLM 400: {\"error\":{\"message\":\"This model's maximum context length is 8192 tokens\"}}"
+    );
+    expect(isContextOverflowError(e)).toBe(true);
+  });
+  test("context_length_exceeded dianggap overflow", () => {
+    expect(isContextOverflowError(new Error("code: context_length_exceeded"))).toBe(true);
+  });
+  test("error lain tidak dianggap overflow", () => {
+    expect(isContextOverflowError(new Error("LLM 401: invalid api key"))).toBe(false);
+    expect(isContextOverflowError("network timeout")).toBe(false);
   });
 });

@@ -1,5 +1,5 @@
 import chalk from "chalk";
-import { LLMClient, Message, RateLimitInfo } from "./client";
+import { ChatResult, isContextOverflowError, LLMClient, Message, RateLimitInfo } from "./client";
 import { Config } from "./config";
 import { McpManager, type McpServerConfig, type McpServerStatus } from "./mcp";
 import { ToolRegistry } from "./tools";
@@ -279,6 +279,47 @@ export class Agent {
     return { removed, kept: this.messages.length };
   }
 
+  /** Pangkas history saat provider menolak karena context; true kalau ada yang berubah */
+  private shrinkContext(): boolean {
+    const before = this.messages.length;
+    this.compactHistory(1);
+    if (this.messages.length < before) return true;
+
+    // satu turn masih terlalu besar: potong isi pesan terpanjang, jangan sentuh system/tool_calls
+    let idx = -1;
+    let size = 0;
+    for (let i = 0; i < this.messages.length; i++) {
+      const m = this.messages[i];
+      if (m.role === "system" || (m.role === "assistant" && m.tool_calls?.length)) continue;
+      const len = m.content?.length ?? 0;
+      if (len > size) {
+        size = len;
+        idx = i;
+      }
+    }
+    if (idx < 0 || size < 1_000) return false;
+    const msg = this.messages[idx];
+    msg.content =
+      (msg.content ?? "").slice(0, Math.max(500, Math.floor(size / 2))) +
+      "\n…[dipotong karena context penuh]";
+    this.lastKnownContextTokens = null;
+    return true;
+  }
+
+  /** Kirim request; kalau provider menolak karena context, pangkas lalu coba lagi */
+  private async chatWithOverflowRetry(schema: unknown[]): Promise<ChatResult> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.client.chatWithUsage(this.model, this.messages, schema);
+      } catch (e) {
+        if (attempt >= 3 || !isContextOverflowError(e) || !this.shrinkContext()) throw e;
+        console.error(
+          chalk.yellow("context melebihi batas provider, memangkas history lalu mencoba lagi…")
+        );
+      }
+    }
+  }
+
   async run(
     userInput: string,
     onToolCall?: (line: string) => void
@@ -292,11 +333,7 @@ export class Agent {
 
     try {
       for (let i = 0; i < maxIter; i++) {
-        const { message: reply, usage, rateLimit } = await this.client.chatWithUsage(
-          this.model,
-          this.messages,
-          schema
-        );
+        const { message: reply, usage, rateLimit } = await this.chatWithOverflowRetry(schema);
         if (rateLimit) this.lastRateLimit = rateLimit;
         turn.requests += 1;
         if (usage) {

@@ -151,11 +151,30 @@ export function parseModelCatalog(data: any): Map<string, number> {
   return out;
 }
 
+/** true kalau error dari provider berarti isi request melebihi context window */
+export function isContextOverflowError(err: unknown): boolean {
+  const text = err instanceof Error ? err.message : String(err);
+  return [
+    /context[ _-]?length/i,
+    /context[ _-]?window/i,
+    /maximum context/i,
+    /too many tokens/i,
+    /token limit/i,
+    /prompt is too long/i,
+    /input is too long/i,
+    /reduce the length/i,
+    /exceeds? the maximum/i,
+  ].some((re) => re.test(text));
+}
+
 function contextWindowOf(m: any): number | undefined {
   const candidates = [
     m.context_length,
     m.context_window,
+    m.contextLength,
+    m.contextWindow,
     m.max_input_tokens,
+    m.max_model_len,
     m.max_context_tokens,
     m.max_context_length,
     m.limit?.context,
