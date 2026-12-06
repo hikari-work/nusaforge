@@ -194,4 +194,28 @@ describe("subagent", () => {
     expect(await agent.run("mulai")).toBe("induk-selesai");
     expect(childSawParent).toBe(true);
   });
+
+  test("subagent pakai model induk walau file agent menyebut model lain", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "nf-model-"));
+    mkdirSync(join(cwd, ".nusa-forge", "agents"), { recursive: true });
+    writeFileSync(
+      join(cwd, ".nusa-forge", "agents", "lain.md"),
+      `---\nname: lain\ndescription: coba\nmodel: router/tak-ada\n---\nbody\n`
+    );
+
+    let childModel = "";
+    script = [
+      () => toolCall("task", { description: "m", prompt: "x", agent: "lain" }),
+      (b) => {
+        childModel = b.model;
+        return { role: "assistant", content: "anak" };
+      },
+      () => ({ role: "assistant", content: "induk" }),
+    ];
+    const agent = new Agent(config);
+    agent.attachOrchestrator(new Orchestrator(config, cwd));
+
+    expect(await agent.run("mulai")).toBe("induk");
+    expect(childModel).toBe("test-model");
+  });
 });
