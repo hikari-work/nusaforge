@@ -500,6 +500,7 @@ export function printHelp(): void {
     ["/clear", "bersihkan history percakapan"],
     ["/save [file]", "simpan transcript (.json atau .md)"],
     ["/setup", "jalankan ulang wizard konfigurasi"],
+    ["/update [--check]", "cek & pasang versi terbaru dari npm"],
     ["/exit, /quit, /q", "keluar dari Nusa Forge"],
   ];
   const body = lines.map(
