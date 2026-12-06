@@ -1,4 +1,5 @@
 import chalk from "chalk";
+import { homedir } from "node:os";
 import { Agent, guessContextLimit, UsageStats } from "./agent";
 import { Config } from "./config";
 import { msg, PALETTE, theme } from "./theme";
@@ -220,43 +221,11 @@ export function printBanner(cfg: Config, agent?: Agent): void {
   );
   console.log();
 
-  const provider = detectProvider(cfg.baseUrl);
-  const shellBadge = msg.statusDot(cfg.allowShell, "ON", "OFF");
-  const level = agent?.getModelLevel() ?? cfg.modelLevel;
-  const ctxLimit = agent ? agent.getContextLimit() : (cfg.contextLimit ?? guessContextLimit(cfg.model));
-  const maxIter = agent ? agent.getMaxIterations() : level === "low" ? 1 : cfg.maxIterations;
-  const toolList = agent
-    ? agent.toolNames().join(", ")
-    : `read_file, edit_file, write_file, list_dir, find_files, grep${cfg.allowShell ? ", shell" : ""}`;
-  const mcpList = agent?.mcpStatuses() ?? [];
-  const mcpConnected = mcpList.filter((s) => s.status === "connected").length;
-  const mcpTools = agent?.mcpToolCount() ?? 0;
-
   const info = [
-    msg.kv("provider", `${theme.cmd(provider)} ${theme.muted("·")} ${theme.muted(cfg.baseUrl)}`, 11),
-    msg.kv("model", `${theme.subtitle(cfg.model)} ${theme.accent(level.toUpperCase())} ${theme.muted(`(ctx ${fmtCompactNum(ctxLimit)}, max iter ${maxIter})`)}`, 11),
-    msg.kv("workspace", theme.text(process.cwd()), 11),
-    msg.kv("tools", theme.value(toolList), 11),
-    msg.kv("shell", `${shellBadge}${cfg.tokenBudget ? `   ${theme.muted("budget:")} ${theme.gold(fmtCompactNum(cfg.tokenBudget))} tok` : ""}`, 11),
+    `${theme.subtitle(cfg.model)} ${theme.muted("-")} ${theme.muted(cfg.baseUrl)}`,
+    theme.text(process.cwd().replace(homedir(), "~")),
   ];
-  if (mcpList.length > 0) {
-    const mcpSummary =
-      mcpConnected > 0
-        ? `${theme.okBold(`● ${mcpConnected}/${mcpList.length} server`)} ${theme.muted(`(${mcpTools} tools)`)}`
-        : theme.muted(`○ 0/${mcpList.length} server`);
-    info.push(msg.kv("mcp", mcpSummary, 11));
-  }
   console.log(panel("Session & Workspace", info));
-  console.log();
-  console.log(
-    `  ${theme.cmd("/help")} ${theme.muted("commands")}  ${theme.muted("·")}  ` +
-      `${theme.cmd("/mcp")} ${theme.muted("MCP servers")}  ${theme.muted("·")}  ` +
-      `${theme.cmd("/limits")} ${theme.muted("sisa limit")}  ${theme.muted("·")}  ` +
-      `${theme.cmd("/tools")} ${theme.muted("tools")}  ${theme.muted("·")}  ` +
-      `${theme.cmd("/shell on")} ${theme.muted("shell")}  ${theme.muted("·")}  ` +
-      `${theme.cmd("/exit")} ${theme.muted("keluar")}`
-  );
-  console.log(theme.muted("  Tip: ketik '/' untuk pop-up perintah · ↑↓ pilih · Tab isi · Enter jalankan."));
   console.log();
 }
 
@@ -274,6 +243,16 @@ export function detectProvider(baseUrl: string): string {
     return "custom";
   }
 }
+
+// shortcut: branch dibaca sekali saat start, tidak ikut berubah kalau user ganti branch di sesi yang sama
+const gitBranch = (() => {
+  try {
+    const r = Bun.spawnSync(["git", "rev-parse", "--abbrev-ref", "HEAD"], { stderr: "ignore" });
+    return r.exitCode === 0 ? r.stdout.toString().trim() : "";
+  } catch {
+    return "";
+  }
+})();
 
 /** Satu baris status di atas input: model, context, token, limit, shell */
 export function makeStatusBar(agent: Agent): string {
@@ -308,10 +287,15 @@ export function makeStatusBar(agent: Agent): string {
   const sep = ` ${theme.muted("│")} `;
   const render = (n: number) => head + (n > 0 ? sep + segs.slice(0, n).join(sep) : "");
 
+  const right = gitBranch ? `${theme.muted("branch:")} ${theme.accent(gitBranch)}` : "";
+  const limit = termWidth() - 1 - (right ? displayWidth(right) + 1 : 0);
+
   // buang segmen paling kanan dulu sampai muat satu baris
   let n = segs.length;
-  while (n > 0 && displayWidth(render(n)) > termWidth() - 1) n--;
-  return render(n);
+  while (n > 0 && displayWidth(render(n)) > limit) n--;
+  const left = render(n);
+  if (!right) return left;
+  return left + " ".repeat(Math.max(1, limit - displayWidth(left))) + right;
 }
 
 /** Gabungkan argumen console.log jadi satu baris (mirip util.format) */
