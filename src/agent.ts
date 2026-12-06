@@ -109,6 +109,7 @@ export class Agent {
   private skills = new Map<string, string>();
   private mcp = new McpManager();
   private mcpConfig?: Record<string, McpServerConfig>;
+  private repoRules: string;
 
   constructor(config: Config) {
     if (!config.apiKey) {
@@ -133,8 +134,9 @@ export class Agent {
         `Workflow: inspect codebase with find_files, grep, and read_file before editing; ` +
         `prefer edit_file for targeted edits and write_file for new files; ` +
         `use shell (if enabled) to run typecheck/tests/builds to verify your work. Be concise and accurate.`;
-    // aturan project (AGENTS.md/CLAUDE.md) ditempel di ekor system prompt
-    this.messages = [{ role: "system", content: sys + renderContextFiles(discoverContextFiles(process.cwd())) }];
+    this.messages = [{ role: "system", content: sys }];
+    // aturan project tidak ikut ditimpa oleh --system, /system, atau skill
+    this.repoRules = renderContextFiles(discoverContextFiles(process.cwd()));
   }
 
   getModel(): string { return this.model; }
@@ -308,11 +310,18 @@ export class Agent {
     return true;
   }
 
+  /** System prompt + aturan project yang selalu ikut walau prompt diganti */
+  private requestMessages(): Message[] {
+    const first = this.messages[0];
+    if (!this.repoRules || first?.role !== "system") return this.messages;
+    return [{ ...first, content: first.content + this.repoRules }, ...this.messages.slice(1)];
+  }
+
   /** Kirim request; kalau provider menolak karena context, pangkas lalu coba lagi */
   private async chatWithOverflowRetry(schema: unknown[]): Promise<ChatResult> {
     for (let attempt = 0; ; attempt++) {
       try {
-        return await this.client.chatWithUsage(this.model, this.messages, schema);
+        return await this.client.chatWithUsage(this.model, this.requestMessages(), schema);
       } catch (e) {
         if (attempt >= 3 || !isContextOverflowError(e) || !this.shrinkContext()) throw e;
         console.error(

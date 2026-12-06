@@ -198,7 +198,7 @@ Field opsional:
 
 ### File instruksi project
 
-Tanpa konfigurasi, NusaForge memuat `AGENTS.md`/`CLAUDE.md` otomatis. Jalan dari `cwd` naik ke root repo. Per depth urut prioritas `.claude/CLAUDE.md` → `AGENTS.md` → `CLAUDE.md`, satu file menang, file kosong dilewati. Isi ditempel ke ekor system prompt dalam blok `<repo-rules>`.
+Tanpa konfigurasi, NusaForge memuat `AGENTS.md`/`CLAUDE.md` otomatis. Jalan dari `cwd` naik ke root repo (folder pertama yang berisi `.git`). Per depth urut prioritas `.claude/CLAUDE.md` → `AGENTS.md` → `CLAUDE.md`, satu file menang, file kosong dilewati. Isi ditempel di ekor system prompt dalam blok `<repo-rules>`, jadi tetap berlaku walau `--system` atau `/system` mengganti prompt. File di atas 32KB dilewati dan totalnya dibatasi 64KB; tanpa `.git` hanya file di `cwd` yang dipakai.
 
 ### Environment variable
 
