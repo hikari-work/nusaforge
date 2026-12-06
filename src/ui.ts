@@ -2,6 +2,7 @@ import chalk from "chalk";
 import { Agent, guessContextLimit, UsageStats } from "./agent";
 import { Config } from "./config";
 import { msg, PALETTE, theme } from "./theme";
+import pkg from "../package.json";
 
 /** Layar dipakai spinner untuk tahu tidak boleh menganimasikan diri (declaration hoisting aman) */
 let screen: StickyScreen | null = null;
@@ -11,7 +12,7 @@ export function useScreen(s: StickyScreen): void {
   screen = s;
 }
 
-export const VERSION = "0.1.0";
+export const VERSION = pkg.version;
 
 const LOGO_LINES = [
   "  ███╗   ██╗██╗   ██╗███████╗ █████╗     ███████╗ ██████╗ ██████╗  ██████╗ ███████╗",
