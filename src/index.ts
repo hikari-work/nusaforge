@@ -16,6 +16,7 @@ import {
   setGlobalMcpServerDisabled,
 } from "./mcp";
 import { runSetup } from "./setup";
+import { checkForUpdate, installUpdate } from "./update";
 import { listSkills, readSkill, createSkill } from "./skills";
 import { theme } from "./theme";
 import * as ui from "./ui";
@@ -32,7 +33,8 @@ console.error = (...args: unknown[]) =>
   screen.isActive ? screen.write(ui.format(args)) : realError(...args);
 
 interface ParsedArgs {
-  command: "chat" | "run" | "info" | "setup";
+  command: "chat" | "run" | "info" | "setup" | "update";
+  checkOnly?: boolean;
   model?: string;
   baseUrl?: string;
   level?: ModelLevel;
@@ -107,6 +109,9 @@ function parseArgs(argv: string[]): ParsedArgs {
         case "--no-setup":
           out.noSetup = true;
           continue;
+        case "--check":
+          out.checkOnly = true;
+          continue;
         case "--version":
         case "-v":
           console.log(`nusa-forge v${ui.VERSION}`);
@@ -125,7 +130,7 @@ function parseArgs(argv: string[]): ParsedArgs {
     if (
       !commandExplicit &&
       out.prompt.length === 0 &&
-      (a === "chat" || a === "run" || a === "info" || a === "setup")
+      (a === "chat" || a === "run" || a === "info" || a === "setup" || a === "update")
     ) {
       out.command = a;
       commandExplicit = true;
@@ -148,6 +153,7 @@ ${chalk.bold("Commands:")}
   run <prompt>       one-shot prompt
   setup              jalankan wizard konfigurasi
   info               show effective config
+  update             cek & pasang versi terbaru dari npm (--check untuk cek saja)
 
 ${chalk.bold("Options:")}
   --model <name>         override model
@@ -204,6 +210,7 @@ const SLASH_MENU: ui.SlashCommandItem[] = [
   { cmd: "/clear", desc: "bersihkan history percakapan" },
   { cmd: "/save", args: "[file]", desc: "simpan transcript (.json atau .md)", hasArgs: true },
   { cmd: "/setup", desc: "jalankan ulang wizard konfigurasi" },
+  { cmd: "/update", args: "[--check]", desc: "cek & pasang versi terbaru dari npm", hasArgs: true },
   { cmd: "/exit", desc: "keluar dari Nusa Forge" },
 ];
 
@@ -834,6 +841,34 @@ async function handleSlash(line: string, agent: Agent, cfg: Config): Promise<Sla
     case "/setup":
       return "restart";
 
+    case "/update": {
+      const checkOnly = arg === "--check" || arg === "check";
+      const sp = ui.spinner("cek versi terbaru…");
+      const res = await checkForUpdate(ui.VERSION);
+      sp.stop();
+      if (res.error) {
+        console.log(`${chalk.red("error:")} ${res.error}`);
+        return "continue";
+      }
+      if (!res.available) {
+        console.log(`${chalk.green("✓")} sudah versi terbaru (v${res.current})`);
+        return "continue";
+      }
+      console.log(`versi terbaru ${theme.gold(res.latest)} ${chalk.dim(`(sekarang v${res.current})`)}`);
+      if (checkOnly) {
+        console.log(chalk.dim("jalankan: nusa-forge update"));
+        return "continue";
+      }
+      // stdio dibuang supaya output bun tidak merusak layar tetap
+      const r = await installUpdate({ stdio: "ignore" });
+      console.log(
+        r.ok
+          ? `${chalk.green("✓")} terpasang v${res.latest}. restart nusa-forge.`
+          : chalk.red("✗ gagal memasang update")
+      );
+      return "continue";
+    }
+
     default: {
       const hint = suggestSlash(cmd);
       const suggestMsg = hint ? ` (mungkin ${chalk.cyan(hint)}?)` : "";
@@ -866,6 +901,31 @@ function loadSkills(agent: Agent, names: string[]): void {
   }
 }
 
+/** `nusa-forge update [--check]`: cek npm lalu pasang global lewat bun. */
+async function runUpdate(checkOnly: boolean): Promise<void> {
+  const res = await checkForUpdate(ui.VERSION);
+  if (res.error) {
+    console.error(chalk.red("error:"), `gagal cek versi terbaru: ${res.error}`);
+    process.exit(1);
+  }
+  if (!res.available) {
+    console.log(`${chalk.green("✓")} sudah versi terbaru (v${res.current})`);
+    return;
+  }
+  console.log(`versi terbaru ${theme.gold(res.latest)} ${chalk.dim(`(sekarang v${res.current})`)}`);
+  if (checkOnly) {
+    console.log(chalk.dim("jalankan tanpa --check untuk memasang"));
+    return;
+  }
+  console.log(chalk.dim("bun add -g nusaforge@latest"));
+  const r = await installUpdate();
+  if (!r.ok) {
+    console.error(chalk.red("✗"), "gagal memasang update");
+    process.exit(1);
+  }
+  console.log(`${chalk.green("✓")} terpasang v${res.latest}. jalankan ulang nusa-forge.`);
+}
+
 /** Auto-setup: hanya kalau config file BELUM ADA */
 async function ensureConfigured(args: ParsedArgs, cfg: Config): Promise<Config> {
   const needsSetup = !configExists() || !cfg.apiKey;
@@ -882,6 +942,11 @@ async function main(): Promise<void> {
   // `setup` selalu jalankan wizard
   if (args.command === "setup") {
     await runSetup(loadConfig());
+    return;
+  }
+
+  if (args.command === "update") {
+    await runUpdate(args.checkOnly ?? false);
     return;
   }
 
