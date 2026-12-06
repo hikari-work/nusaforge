@@ -40,10 +40,10 @@ export function renderLogo(): string {
   ).join("\n");
 }
 
-/** Bersihkan layar, scrollback dibiarkan agar riwayat terminal tetap bisa dibuka */
+/** Bersihkan layar dan scrollback supaya sesi agent mulai dari layar kosong */
 export function clearScreen(): void {
   if (process.stdout.isTTY) {
-    process.stdout.write("\x1b[2J\x1b[H");
+    process.stdout.write("\x1b[2J\x1b[3J\x1b[H");
   }
 }
 
@@ -497,7 +497,6 @@ export function printHelp(): void {
     ["/shell [on|off]", "cek atau toggle shell tool saat chat"],
     ["/tools", "daftar tool coding aktif beserta deskripsi"],
     ["/history", "ringkasan pesan di context saat ini"],
-    ["/cls", "bersihkan layar terminal"],
     ["/clear", "bersihkan history percakapan"],
     ["/save [file]", "simpan transcript (.json atau .md)"],
     ["/setup", "jalankan ulang wizard konfigurasi"],
@@ -768,27 +767,13 @@ export class StickyScreen {
     this.cursorRow = 1;
     this.lastStart = 0;
     this.bottomLen = 0;
-    process.stdout.write("\x1b[2J\x1b[H");
+    clearScreen();
     this.intact = true;
     this.applyRegion();
     process.stdout.on("resize", this.onResize);
     this.timer = setInterval(() => {
       if (process.stdout.rows !== this.lastRows) this.onResize();
     }, 500);
-  }
-
-  /** Bersihkan layar lalu gambar ulang input/status; scrollback terminal tetap bisa dibuka */
-  clear(): void {
-    if (!this.active) {
-      clearScreen();
-      return;
-    }
-    this.screen = [];
-    this.cursorRow = 1;
-    this.intact = false;
-    process.stdout.write("\x1b[2J\x1b[H");
-    if (this.onLayout) this.onLayout();
-    else this.applyRegion();
   }
 
   leave(): void {

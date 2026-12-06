@@ -322,7 +322,6 @@ Dokumentasi protokol: https://modelcontextprotocol.io/
 | `/shell [on\|off]`       | lihat atau ubah izin shell                       |
 | `/tools`                 | daftar tool aktif                                |
 | `/history`               | preview history                                  |
-| `/cls`                   | bersihkan layar terminal                         |
 | `/clear`                 | hapus history                                    |
 | `/save [file]`           | simpan transcript (`transcript.json` atau `.md`) |
 | `/setup`                 | jalankan ulang wizard                            |
