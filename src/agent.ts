@@ -1,6 +1,7 @@
 import chalk from "chalk";
 import { ChatResult, isContextOverflowError, LLMClient, Message, RateLimitInfo } from "./client";
 import { Config } from "./config";
+import { discoverContextFiles, renderContextFiles } from "./context";
 import { McpManager, type McpServerConfig, type McpServerStatus } from "./mcp";
 import { ToolRegistry, type AgentBridge } from "./tools";
 import { theme } from "./theme";
@@ -110,6 +111,7 @@ export class Agent {
   private mcpConfig?: Record<string, McpServerConfig>;
   private inbox: string[] = [];
   private inboxConsumed = 0;
+  private repoRules: string;
 
   constructor(config: Config) {
     if (!config.apiKey) {
@@ -135,6 +137,8 @@ export class Agent {
         `prefer edit_file for targeted edits and write_file for new files; ` +
         `use shell (if enabled) to run typecheck/tests/builds to verify your work. Be concise and accurate.`;
     this.messages = [{ role: "system", content: sys }];
+    // aturan project tidak ikut ditimpa oleh --system, /system, atau skill
+    this.repoRules = renderContextFiles(discoverContextFiles(process.cwd()));
   }
 
   getModel(): string { return this.model; }
@@ -349,11 +353,18 @@ export class Agent {
     return true;
   }
 
+  /** System prompt + aturan project yang selalu ikut walau prompt diganti */
+  private requestMessages(): Message[] {
+    const first = this.messages[0];
+    if (!this.repoRules || first?.role !== "system") return this.messages;
+    return [{ ...first, content: first.content + this.repoRules }, ...this.messages.slice(1)];
+  }
+
   /** Kirim request; kalau provider menolak karena context, pangkas lalu coba lagi */
   private async chatWithOverflowRetry(schema: unknown[], signal?: AbortSignal): Promise<ChatResult> {
     for (let attempt = 0; ; attempt++) {
       try {
-        return await this.client.chatWithUsage(this.model, this.messages, schema, signal);
+        return await this.client.chatWithUsage(this.model, this.requestMessages(), schema, signal);
       } catch (e) {
         if (attempt >= 3 || !isContextOverflowError(e) || !this.shrinkContext()) throw e;
         console.error(

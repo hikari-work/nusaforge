@@ -23,7 +23,7 @@
 </p>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/lordwanz/nusaforge/main/assets/6098129850200691359.jpg" alt="Demo antarmuka NusaForge" width="900">
+  <img src="https://raw.githubusercontent.com/lordwanz/nusaforge/main/assets/6098129850200691359.jpg?v=2" alt="Demo antarmuka NusaForge" width="900">
 </p>
 
 ## Daftar isi
@@ -78,7 +78,7 @@ Cocok untuk provider apa pun yang menyediakan endpoint `/chat/completions` yang 
 Menampilkan antarmuka utama NusaForge, termasuk terminal UI, percakapan AI, dan status bar.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/lordwanz/nusaforge/main/assets/6098129850200691359.jpg" alt="Demo NusaForge Terminal Interface" width="900">
+  <img src="https://raw.githubusercontent.com/lordwanz/nusaforge/main/assets/6098129850200691359.jpg?v=2" alt="Demo NusaForge Terminal Interface" width="900">
 </p>
 
 ### 2. Slash Command Popup
@@ -86,7 +86,7 @@ Menampilkan antarmuka utama NusaForge, termasuk terminal UI, percakapan AI, dan 
 Menampilkan popup interaktif untuk mencari dan memilih slash command.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/lordwanz/nusaforge/main/assets/6100541259589033571.jpg" alt="Demo NusaForge Slash Command Popup" width="900">
+  <img src="https://raw.githubusercontent.com/lordwanz/nusaforge/main/assets/6100541259589033571.jpg?v=2" alt="Demo NusaForge Slash Command Popup" width="900">
 </p>
 
 ## Instalasi
@@ -148,6 +148,7 @@ Commands:
   run <prompt>       sekali jalan
   setup              wizard konfigurasi
   info               tampilkan konfigurasi efektif
+  update [--check]   cek & pasang versi terbaru dari npm
 
 Options:
   --model <name>         override model
@@ -197,6 +198,10 @@ Field opsional:
 - `systemPrompt`: system prompt custom.
 - `contextLimit`: batas context dalam token.
 - `tokenBudget`: batas token per sesi.
+
+### File instruksi project
+
+Tanpa konfigurasi, NusaForge memuat `AGENTS.md`/`CLAUDE.md` otomatis. Jalan dari `cwd` naik ke root repo (folder pertama yang berisi `.git`). Per depth urut prioritas `.claude/CLAUDE.md` → `AGENTS.md` → `CLAUDE.md`, satu file menang, file kosong dilewati. Isi ditempel di ekor system prompt dalam blok `<repo-rules>`, jadi tetap berlaku walau `--system` atau `/system` mengganti prompt. File di atas 32KB dilewati dan totalnya dibatasi 64KB; tanpa `.git` hanya file di `cwd` yang dipakai.
 
 ### Environment variable
 
@@ -369,6 +374,7 @@ Dokumentasi protokol: https://modelcontextprotocol.io/
 | `/clear`                 | hapus history                                    |
 | `/save [file]`           | simpan transcript (`transcript.json` atau `.md`) |
 | `/setup`                 | jalankan ulang wizard                            |
+| `/update [--check]`      | cek & pasang versi terbaru dari npm              |
 | `/exit`, `/quit`         | keluar                                           |
 
 ## Slash Command Popup
@@ -442,6 +448,10 @@ src/
 ```
 
 Kontribusi: fork repo, buat branch, jalankan `bun run typecheck`, lalu buka pull request.
+
+## Kontributor
+
+Lihat [CONTRIBUTORS.md](CONTRIBUTORS.md).
 
 ## Lisensi
 
