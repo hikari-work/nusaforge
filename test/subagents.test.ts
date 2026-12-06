@@ -7,7 +7,7 @@ import type { Config } from "../src/config";
 import { Orchestrator } from "../src/orchestrator";
 
 /** Satu langkah skrip per request /chat/completions; menerima body, mengembalikan message */
-type Step = (body: any) => Record<string, unknown>;
+type Step = (body: any) => Record<string, unknown> | Promise<Record<string, unknown>>;
 let script: Step[] = [];
 
 const server = Bun.serve({
@@ -19,7 +19,7 @@ const server = Bun.serve({
     const body = await req.json();
     const step = script.shift();
     const message = step
-      ? step(body)
+      ? await step(body)
       : { role: "assistant", content: "unscripted" };
     return Response.json({ choices: [{ message }] });
   },
@@ -89,6 +89,55 @@ describe("subagent", () => {
     expect(childSystem).toBe("You are a reviewer.");
   });
 
+  test("root bisa spawn, anak level 2 tidak dapat tool task", async () => {
+    let rootTools: string[] = [];
+    let childTools: string[] = [];
+    script = [
+      (b) => {
+        rootTools = (b.tools ?? []).map((t: any) => t.function.name);
+        return toolCall("task", { description: "anak", prompt: "kerja" });
+      },
+      (b) => {
+        childTools = (b.tools ?? []).map((t: any) => t.function.name);
+        return { role: "assistant", content: "anak-selesai" };
+      },
+      () => ({ role: "assistant", content: "induk-selesai" }),
+    ];
+    const agent = new Agent(config);
+    agent.attachOrchestrator(new Orchestrator(config, process.cwd()));
+
+    expect(await agent.run("mulai")).toBe("induk-selesai");
+    expect(rootTools).toContain("task");
+    expect(childTools).not.toContain("task");
+  });
+
+  test("abort me-reject dan cancel menandai handle cancelled", async () => {
+    const aborted = new AbortController();
+    aborted.abort();
+    await expect(new Agent(config).run("x", undefined, aborted.signal)).rejects.toThrow();
+
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    script = [
+      () => toolCall("task", { description: "slow", prompt: "x", background: true }),
+      async () => {
+        await gate;
+        return { role: "assistant", content: "anak-selesai" };
+      },
+      () => ({ role: "assistant", content: "induk-selesai" }),
+    ];
+    const agent = new Agent(config);
+    const orch = new Orchestrator(config, process.cwd());
+    agent.attachOrchestrator(orch);
+
+    expect(await agent.run("mulai")).toBe("induk-selesai");
+    expect(orch.cancel("slow")).toContain("dibatalkan");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(orch.list()[0].status).toBe("cancelled");
+    expect(orch.cancel("tidak-ada")).toContain("tidak ditemukan");
+    release();
+  });
+
   test("background kembali segera, send_message ke nama asing gagal", async () => {
     script = [
       () => toolCall("task", { description: "latar", prompt: "jalan", background: true }),
@@ -100,7 +149,7 @@ describe("subagent", () => {
     agent.attachOrchestrator(orch);
 
     expect(await agent.run("mulai")).toBe("parent-done");
-    const sent = orch.bridgeFor(agent).send("tidak-ada", "hai");
+    const sent = orch.bridgeFor(agent, 0).send("tidak-ada", "hai");
     expect(sent).toContain("tidak ditemukan");
   });
 });
