@@ -196,6 +196,10 @@ Field opsional:
 - `contextLimit`: batas context dalam token.
 - `tokenBudget`: batas token per sesi.
 
+### File instruksi project
+
+Tanpa konfigurasi, NusaForge memuat `AGENTS.md`/`CLAUDE.md` otomatis. Jalan dari `cwd` naik ke root repo. Per depth urut prioritas `.claude/CLAUDE.md` → `AGENTS.md` → `CLAUDE.md`, satu file menang, file kosong dilewati. Isi ditempel ke ekor system prompt dalam blok `<repo-rules>`.
+
 ### Environment variable
 
 | Variabel                 | Fungsi                                     |

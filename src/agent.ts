@@ -1,6 +1,7 @@
 import chalk from "chalk";
 import { ChatResult, isContextOverflowError, LLMClient, Message, RateLimitInfo } from "./client";
 import { Config } from "./config";
+import { discoverContextFiles, renderContextFiles } from "./context";
 import { McpManager, type McpServerConfig, type McpServerStatus } from "./mcp";
 import { ToolRegistry } from "./tools";
 import { theme } from "./theme";
@@ -132,7 +133,8 @@ export class Agent {
         `Workflow: inspect codebase with find_files, grep, and read_file before editing; ` +
         `prefer edit_file for targeted edits and write_file for new files; ` +
         `use shell (if enabled) to run typecheck/tests/builds to verify your work. Be concise and accurate.`;
-    this.messages = [{ role: "system", content: sys }];
+    // aturan project (AGENTS.md/CLAUDE.md) ditempel di ekor system prompt
+    this.messages = [{ role: "system", content: sys + renderContextFiles(discoverContextFiles(process.cwd())) }];
   }
 
   getModel(): string { return this.model; }
