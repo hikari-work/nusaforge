@@ -26,9 +26,27 @@ export interface ToolRegistryOptions {
   allowShell: boolean;
 }
 
+export interface SpawnRequest {
+  description: string;
+  prompt: string;
+  agent?: string;
+  background?: boolean;
+}
+
+/** Jembatan ke orchestrator, disuntik supaya tools tidak mengimpor Agent (hindari siklus) */
+export interface AgentBridge {
+  task(req: SpawnRequest): Promise<string>;
+  send(to: string, message: string): string;
+  list(): Array<{ name: string; description: string; status: string; report?: string }>;
+}
+
+const BRIDGE_TOOLS = ["task", "send_message", "list_agents"] as const;
+
 export class ToolRegistry {
   private opts: ToolRegistryOptions;
   private mcp?: McpManager;
+  private bridge?: AgentBridge;
+  private allowed?: ReadonlySet<string>;
 
   constructor(opts: ToolRegistryOptions) {
     this.opts = opts;
@@ -38,13 +56,31 @@ export class ToolRegistry {
     this.mcp = mcp;
   }
 
+  setBridge(bridge?: AgentBridge): void {
+    this.bridge = bridge;
+  }
+
+  /** Batasi tool yang tersedia; undefined berarti semua tool default */
+  setAllowedTools(names?: Iterable<string>): void {
+    this.allowed = names ? new Set(names) : undefined;
+  }
+
+  bridgeList(): Array<{ name: string; description: string; status: string; report?: string }> {
+    return this.bridge?.list() ?? [];
+  }
+
+  private permits(name: string): boolean {
+    return !this.allowed || this.allowed.has(name);
+  }
+
   names(): string[] {
     const v = ["read_file", "edit_file", "write_file", "list_dir", "find_files", "grep"];
     if (this.opts.allowShell) v.push("shell");
     if (this.mcp) {
       for (const t of this.mcp.getTools()) v.push(t.fnName);
     }
-    return v;
+    if (this.bridge) v.push(...BRIDGE_TOOLS);
+    return v.filter((n) => this.permits(n));
   }
 
   setAllowShell(enabled: boolean): void {
@@ -181,10 +217,57 @@ export class ToolRegistry {
         });
       }
     }
-    return tools;
+    if (this.bridge) {
+      tools.push({
+        type: "function",
+        function: {
+          name: "task",
+          description:
+            "Delegate a self-contained job to a subagent. Set background=true to keep working while it runs.",
+          parameters: {
+            type: "object",
+            properties: {
+              description: { type: "string", description: "Short label for the subagent" },
+              prompt: { type: "string", description: "Full instructions and context for the subagent" },
+              agent: {
+                type: "string",
+                description: "Agent definition name from .nusa-forge/agents/<name>.md",
+              },
+              background: { type: "boolean", description: "Run without waiting (default false)" },
+            },
+            required: ["description", "prompt"],
+          },
+        },
+      });
+      tools.push({
+        type: "function",
+        function: {
+          name: "send_message",
+          description: "Queue a message to a running background subagent.",
+          parameters: {
+            type: "object",
+            properties: {
+              to: { type: "string", description: "Subagent name" },
+              message: { type: "string" },
+            },
+            required: ["to", "message"],
+          },
+        },
+      });
+      tools.push({
+        type: "function",
+        function: {
+          name: "list_agents",
+          description: "List subagents spawned in this session with their status.",
+          parameters: { type: "object", properties: {} },
+        },
+      });
+    }
+    return tools.filter((t) => this.permits((t as { function: { name: string } }).function.name));
   }
 
   async execute(name: string, argsJson: string): Promise<string> {
+    if (!this.permits(name)) return `unknown tool: ${name}`;
     let args: Record<string, unknown> = {};
     if (argsJson && argsJson.trim() !== "") {
       try {
@@ -218,6 +301,35 @@ export class ToolRegistry {
             return "error: 'cmd' must be a non-empty string";
           }
           return await runShell(args.cmd, this.opts.cwd);
+        }
+        case "task": {
+          if (!this.bridge) return "task tool unavailable";
+          if (typeof args.description !== "string" || !args.description.trim()) {
+            return "error: 'description' must be a non-empty string";
+          }
+          if (typeof args.prompt !== "string" || !args.prompt.trim()) {
+            return "error: 'prompt' must be a non-empty string";
+          }
+          return await this.bridge.task({
+            description: args.description,
+            prompt: args.prompt,
+            agent: typeof args.agent === "string" ? args.agent : undefined,
+            background: args.background === true,
+          });
+        }
+        case "send_message": {
+          if (!this.bridge) return "send_message tool unavailable";
+          if (typeof args.to !== "string" || typeof args.message !== "string") {
+            return "error: 'to' and 'message' are required";
+          }
+          return this.bridge.send(args.to, args.message);
+        }
+        case "list_agents": {
+          if (!this.bridge) return "list_agents tool unavailable";
+          const items = this.bridge.list();
+          return items.length > 0
+            ? items.map((i) => `- ${i.name} [${i.status}] ${i.description}`).join("\n")
+            : "(no subagents yet)";
         }
         default:
           if (this.mcp?.hasTool(name)) {
