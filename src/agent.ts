@@ -2,7 +2,7 @@ import chalk from "chalk";
 import { ChatResult, isContextOverflowError, LLMClient, Message, RateLimitInfo } from "./client";
 import { Config } from "./config";
 import { McpManager, type McpServerConfig, type McpServerStatus } from "./mcp";
-import { ToolRegistry } from "./tools";
+import { ToolRegistry, type AgentBridge } from "./tools";
 import { theme } from "./theme";
 
 export interface UsageStats {
@@ -108,6 +108,8 @@ export class Agent {
   private skills = new Map<string, string>();
   private mcp = new McpManager();
   private mcpConfig?: Record<string, McpServerConfig>;
+  private inbox: string[] = [];
+  private inboxConsumed = 0;
 
   constructor(config: Config) {
     if (!config.apiKey) {
@@ -145,6 +147,37 @@ export class Agent {
   toolList(): Array<{ name: string; description: string }> { return this.tools.describe(); }
   allowShell(): boolean { return this.tools.names().includes("shell"); }
   setAllowShell(enabled: boolean): void { this.tools.setAllowShell(enabled); }
+  setAllowedTools(names?: string[]): void { this.tools.setAllowedTools(names); }
+  /** Sambungkan orchestrator: agent ini bisa memakai tool task/send_message/list_agents */
+  attachOrchestrator(orch: { bridgeFor(owner: Agent): AgentBridge }): void {
+    this.tools.setBridge(orch.bridgeFor(this));
+  }
+  subagents(): Array<{ name: string; description: string; status: string; report?: string }> {
+    return this.tools.bridgeList();
+  }
+  /** Pesan masuk dari subagent/orchestrator; dibaca pada iterasi berikutnya */
+  queueMessage(text: string): void { this.inbox.push(text); }
+  /** Gabungkan pemakaian token & statistik tool subagent ke sesi ini */
+  absorb(child: Agent): void {
+    const u = child.getSessionUsage();
+    const t = child.getToolStats();
+    this.sessionUsage.requests += u.requests;
+    this.sessionUsage.durationMs += u.durationMs;
+    if (u.hasTokenData) {
+      this.sessionUsage.hasTokenData = true;
+      this.sessionUsage.promptTokens += u.promptTokens;
+      this.sessionUsage.completionTokens += u.completionTokens;
+      this.sessionUsage.totalTokens += u.totalTokens;
+      this.sessionUsage.cachedTokens += u.cachedTokens;
+      this.sessionUsage.reasoningTokens += u.reasoningTokens;
+    }
+    this.toolStats.totalCalls += t.totalCalls;
+    this.toolStats.filesRead += t.filesRead;
+    this.toolStats.filesEdited += t.filesEdited;
+    this.toolStats.filesWritten += t.filesWritten;
+    this.toolStats.searches += t.searches;
+    this.toolStats.commandsRun += t.commandsRun;
+  }
   async initMcp(): Promise<McpServerStatus[]> {
     return await this.mcp.connectAll(process.cwd(), this.mcpConfig);
   }
@@ -333,6 +366,7 @@ export class Agent {
 
     try {
       for (let i = 0; i < maxIter; i++) {
+        this.drainInbox();
         const { message: reply, usage, rateLimit } = await this.chatWithOverflowRetry(schema);
         if (rateLimit) this.lastRateLimit = rateLimit;
         turn.requests += 1;
@@ -353,6 +387,7 @@ export class Agent {
         if (calls.length === 0) {
           turn.durationMs = Date.now() - t0;
           this.recordUsage(turn);
+          this.commitInbox();
           return reply.content ?? "";
         }
 
@@ -379,8 +414,22 @@ export class Agent {
       throw new Error(`max iterations (${maxIter}) reached`);
     } catch (e) {
       this.messages.length = savedLen;
+      this.inboxConsumed = 0;
       throw e;
     }
+  }
+
+  /** Salin inbox ke history; penghapusan ditunda sampai run sukses (rollback aman) */
+  private drainInbox(): void {
+    while (this.inboxConsumed < this.inbox.length) {
+      this.messages.push({ role: "user", content: this.inbox[this.inboxConsumed++] });
+    }
+  }
+
+  private commitInbox(): void {
+    if (this.inboxConsumed === 0) return;
+    this.inbox.splice(0, this.inboxConsumed);
+    this.inboxConsumed = 0;
   }
 
   private trackTool(name: string): void {
