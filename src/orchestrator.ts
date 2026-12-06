@@ -62,7 +62,7 @@ export class Orchestrator {
     const def = req.agent ? readAgent(this.cwd, req.agent) : undefined;
     if (req.agent && !def) return `error: agent '${req.agent}' tidak ditemukan`;
     const name = this.uniqueName(def?.name ?? slug(req.description));
-    const child = await this.makeAgent(def);
+    const child = await this.makeAgent(def, parent);
     if (req.fork) {
       child.inheritHistory(parent.messagesList());
       if (def?.system) child.setSystemPrompt(def.system);
@@ -155,10 +155,11 @@ export class Orchestrator {
       });
   }
 
-  private async makeAgent(def?: AgentDefinition): Promise<Agent> {
+  private async makeAgent(def: AgentDefinition | undefined, parent: Agent): Promise<Agent> {
     const agent = new Agent({ ...this.cfg });
+    // model selalu ikut induk: slug dari file agent bisa tak ada di provider, spawn gagal
+    agent.setModel(parent.getModel());
     if (def?.system) agent.setSystemPrompt(def.system);
-    if (def?.model) agent.setModel(def.model);
     if (def?.maxIterations) agent.setMaxIterations(def.maxIterations);
     if (def?.tools) agent.setAllowedTools(def.tools);
     if (def?.mcp) await agent.initMcp();
