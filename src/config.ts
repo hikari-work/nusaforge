@@ -1,7 +1,7 @@
 import { readFileSync, existsSync, mkdirSync, writeFileSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
-import type { ModelLevel } from "./agent";
+import { isModelLevel, type ModelLevel } from "./agent";
 import type { McpServerConfig } from "./mcp";
 
 export interface Config {
@@ -66,7 +66,7 @@ export function loadConfig(): Config {
         if (typeof raw.apiKey === "string") cfg.apiKey = raw.apiKey;
         if (typeof raw.baseUrl === "string" && raw.baseUrl.trim()) cfg.baseUrl = raw.baseUrl.trim();
         if (typeof raw.model === "string" && raw.model.trim()) cfg.model = raw.model.trim();
-        if (raw.modelLevel === "low" || raw.modelLevel === "high") cfg.modelLevel = raw.modelLevel;
+        if (typeof raw.modelLevel === "string" && isModelLevel(raw.modelLevel)) cfg.modelLevel = raw.modelLevel;
         if (typeof raw.systemPrompt === "string" && raw.systemPrompt.trim()) {
           cfg.systemPrompt = raw.systemPrompt;
         }
@@ -96,7 +96,7 @@ export function loadConfig(): Config {
   cfg.model   = envOr("NUSA_FORGE_MODEL", cfg.model);
 
   const levelEnv = process.env.NUSA_FORGE_LEVEL?.trim().toLowerCase();
-  if (levelEnv === "low" || levelEnv === "high") cfg.modelLevel = levelEnv;
+  if (levelEnv && isModelLevel(levelEnv)) cfg.modelLevel = levelEnv;
 
   const shellEnv = process.env.NUSA_FORGE_ALLOW_SHELL?.trim().toLowerCase();
   if (shellEnv === "1" || shellEnv === "true") cfg.allowShell = true;

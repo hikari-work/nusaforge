@@ -57,15 +57,18 @@ Cocok untuk provider apa pun yang menyediakan endpoint `/chat/completions` yang 
 
 ## Fitur
 
-- **Sticky TUI:** kotak input dan status bar tetap di bawah, scrollback terminal tetap bisa dibuka.
+- **Sticky TUI & Transient Slash Panel:** kotak input dan status bar tetap di bawah, output slash info (`/limits`, `/status`, `/help`, `/agents`, dll.) tampil sebagai panel sementara yang bisa di-scroll dan ditutup bersih tanpa memenuhi terminal.
+- **Streaming SSE:** respons AI mengalir langsung token per token secara real-time (`stream: true`).
+- **Prompt & Response Cache:** cache respons lokal + `cache_control` pada system prompt untuk menghemat token.
+- **Interactive Model & Level Picker:** `/model` mengambil daftar model provider (`GET /models`) dan `/level` menyediakan selector `low` / `medium` / `high` lewat popup sticky tanpa ketik manual.
 - **Tool Calling:** `read_file`, `edit_file`, `write_file`, `list_dir`, `find_files`, `grep`, dan `shell` opsional.
 - **MCP Integration:** dukungan Model Context Protocol untuk memperluas kemampuan agent melalui server MCP.
 - **MCP Tools:** menggunakan tools eksternal yang disediakan oleh server MCP yang terhubung.
 - **Slash Command Popup:** popup interaktif untuk membantu menemukan dan memilih slash command.
 - **Command Navigation:** navigasi command melalui antarmuka terminal.
-- **Model Level:** `low` dan `high`; `low` menjawab langsung tanpa tool, `high` menjalankan agent loop penuh.
+- **Model Level:** `low`, `medium`, dan `high`; `low` menjawab langsung tanpa tool, `medium` menjalankan iterasi ringkas, `high` menjalankan agent loop penuh.
 - **Skill System:** skill dari `skills/<nama>/SKILL.md` dan `.nusa-forge/skills/<nama>/SKILL.md`.
-- **Subagent:** delegasi tugas ke subagent lewat tool `task`, `send_message`, `list_agents`, dan `cancel_agent`.
+- **Subagent:** delegasi tugas ke subagent lewat tool `task`, `send_message`, `list_agents`, dan `cancel_agent`, lengkap dengan agent bawaan `planner` (berpikir & minta persetujuan) dan `reviewer`.
 - **Context Monitoring:** pemantauan context, token budget, rate limit, dan statistik usage.
 - **Interactive Mode:** mode chat interaktif, sekali jalan, atau binary standalone.
 - **Provider Flexible:** dukungan endpoint LLM yang kompatibel dengan OpenAI.
@@ -218,20 +221,29 @@ Env hanya dipakai kalau nilainya tidak kosong, jadi config file tidak tertimpa p
 
 ## Level model
 
-| Level  | Perilaku                                                      |
-| ------ | ------------------------------------------------------------- |
-| `low`  | Satu panggilan model, tanpa tool. Cepat dan murah.            |
-| `high` | Agent loop penuh, bisa memanggil tool sampai `maxIterations`. |
+| Level    | Perilaku                                                           |
+| -------- | ------------------------------------------------------------------ |
+| `low`    | Satu panggilan model, tanpa tool. Paling cepat dan hemat token.    |
+| `medium` | Agent dengan tool calling, batas iterasi ringkas (setengah `max`). |
+| `high`   | Agent loop penuh, bisa memanggil tool sampai `maxIterations`.      |
 
-Ganti saat sesi berjalan:
+Ganti saat sesi berjalan lewat popup/selector interaktif (tanpa argumen, atau pilih `/level` / `/model` di slash popup):
+
+```text
+/level        # buka selector interaktif low / medium / high (↑↓ atau ←→)
+/model        # ambil daftar model provider (GET /models) & pilih lewat popup
+```
+
+Atau langsung lewat argumen / CLI:
 
 ```text
 /level low
+/level medium
 /level high
 /model low deepseek-chat
 ```
 
-Atau lewat CLI: `nusaforge --level low`.
+Atau saat start: `nusaforge --level low`.
 
 ## Skill
 
@@ -311,7 +323,7 @@ Agent utama memanggil subagent lewat tool:
 | `list_agents`  | daftar subagent sesi ini dan statusnya                                              |
 | `cancel_agent` | hentikan subagent yang berjalan                                                     |
 
-Subagent selalu memakai model sesi induk, dan nesting dibatasi dua level. Slash command terkait:
+Subagent selalu memakai model sesi induk, dan nesting dibatasi dua level. Tersedia juga agent bawaan (`agents/planner.md` untuk berpikir & meminta persetujuan sebelum eksekusi, serta `agents/reviewer.md` untuk review read-only). Slash command terkait:
 
 ```text
 /agents
@@ -362,8 +374,8 @@ Dokumentasi protokol: https://modelcontextprotocol.io/
 | `/limit iter <n>`        | set max iterasi tool                             |
 | `/usage`                 | statistik token dan durasi                       |
 | `/compact [n]`           | pangkas history                                  |
-| `/model [nama]`          | lihat atau ganti model                           |
-| `/level [low\|high]`     | lihat atau ganti level                           |
+| `/model [nama]`               | pilih model dari provider lewat popup atau ganti langsung |
+| `/level [low\|medium\|high]` | buka selector level (`low`/`medium`/`high`) atau ganti langsung |
 | `/skill <nama>`          | muat skill                                       |
 | `/skills`                | daftar skill                                     |
 | `/agents`                | daftar definisi subagent & subagent sesi ini     |
@@ -408,7 +420,7 @@ Dengan antarmuka popup, pengguna dapat melihat daftar command langsung dari term
 - Memberikan pengalaman penggunaan terminal yang lebih intuitif.
 - Mempercepat navigasi fitur NusaForge.
 
-Detail navigasi keyboard: popup menampilkan maksimal 8 perintah sekaligus; gunakan `↑` / `↓` untuk scroll atau ketik huruf untuk memfilter (misal `/ag` untuk `/agents`), `Tab` untuk mengisi, `Enter` untuk menjalankan, dan `Esc` untuk menutup.
+Detail navigasi keyboard: popup menampilkan maksimal 8 perintah sekaligus; gunakan `↑` / `↓` untuk scroll atau ketik huruf untuk memfilter (misal `/ag` untuk `/agents`), `Tab` untuk mengisi, `Enter` untuk menjalankan (atau langsung berpindah ke popup `/model` dan `/level` tanpa mengirim ke chat), dan `Esc` untuk menutup. Output perintah info (`/limits`, `/status`, `/usage`, `/agents`, `/skills`, `/tools`, `/mcp`, `/history`, `/help`) tampil sebagai panel sementara yang dapat di-scroll (`↑`/`↓`) dan ditutup dengan `Enter`/`Esc` agar terminal tetap bersih.
 
 ## Tool
 

@@ -302,9 +302,16 @@ export interface SlashCommandItem {
   hasArgs?: boolean;
 }
 
-/** Render pop-up daftar slash command di atas kotak input */
-export function renderSlashPopup(
-  items: SlashCommandItem[],
+export interface PickerItem {
+  label: string;
+  desc: string;
+}
+
+/** Render pop-up daftar pilihan (slash command, model, level) di atas kotak input */
+export function renderPickerPopup(
+  titlePrefix: string,
+  hintText: string,
+  items: PickerItem[],
   selectedIdx: number,
   maxVisible = 8
 ): string[] {
@@ -320,9 +327,9 @@ export function renderSlashPopup(
   const visible = items.slice(start, start + count);
 
   const counter = `${clamped + 1}/${items.length}`;
-  const rawTitle = `◆ Slash (${counter}) · ↑↓ pilih · Tab isi · Enter jalan · Esc tutup`;
+  const rawTitle = `${titlePrefix} (${counter}) · ${hintText}`;
   const titleText = displayWidth(rawTitle) > innerW - 4
-    ? `◆ Slash (${counter})`
+    ? `${titlePrefix} (${counter})`
     : rawTitle;
   const titleStyled = theme.title(titleText);
   const titleLen = displayWidth(titleStyled);
@@ -331,17 +338,19 @@ export function renderSlashPopup(
   const bot = theme.border(`╰${"─".repeat(innerW)}╯`);
 
   const contentW = Math.max(10, innerW - 2);
-  const cmdColW = Math.min(
-    26,
-    Math.max(12, ...visible.map((it) => displayWidth(it.args ? `${it.cmd} ${it.args}` : it.cmd) + 2))
+  const labelColW = Math.min(
+    36,
+    Math.max(12, ...visible.map((it) => displayWidth(it.label) + 2))
   );
 
   const body = visible.map((item, i) => {
     const idx = start + i;
     const isSel = idx === clamped;
-    const label = item.args ? `${item.cmd} ${item.args}` : item.cmd;
-    const labelPad = label.padEnd(cmdColW);
-    const descMax = Math.max(4, contentW - 2 - cmdColW - 1);
+    const labelFit = displayWidth(item.label) > labelColW - 2
+      ? truncateVisible(item.label, labelColW - 2)
+      : item.label;
+    const labelPad = labelFit + " ".repeat(Math.max(0, labelColW - displayWidth(labelFit)));
+    const descMax = Math.max(4, contentW - 2 - labelColW - 1);
     const descFit = displayWidth(item.desc) > descMax ? truncateVisible(item.desc, descMax) : item.desc;
 
     const line = isSel
@@ -354,6 +363,21 @@ export function renderSlashPopup(
   });
 
   return [top, ...body, bot];
+}
+
+/** Render pop-up daftar slash command di atas kotak input */
+export function renderSlashPopup(
+  items: SlashCommandItem[],
+  selectedIdx: number,
+  maxVisible = 8
+): string[] {
+  return renderPickerPopup(
+    "◆ Slash",
+    "↑↓ pilih · Tab isi · Enter jalan · Esc tutup",
+    items.map((it) => ({ label: it.args ? `${it.cmd} ${it.args}` : it.cmd, desc: it.desc })),
+    selectedIdx,
+    maxVisible
+  );
 }
 
 export function formatMarkdown(text: string): string {
@@ -497,8 +521,8 @@ export function printHelp(): void {
     ["/limit <jenis> <n>", "atur limit: context <tok>, tokens <budget>, iter <n>"],
     ["/usage [reset]", "detail pemakaian token & kecepatan"],
     ["/compact [n]", "ringkas history lama (simpan n turn terakhir)"],
-    ["/model [name|low|high]", "tampilkan atau ganti model aktif dan level"],
-    ["/level [low|high]", "level model: low = jawab tanpa tool, high = agent penuh"],
+    ["/model [name]", "pilih model dari provider lewat popup atau ganti langsung"],
+    ["/level [low|medium|high]", "pilih level: low = tanpa tool, medium = seimbang, high = penuh"],
     ["/mcp [subcmd]", "kelola server MCP (list, add, remove, enable, disable, reload)"],
     ["/skills", "daftar skill di skills/<nama>/SKILL.md"],
     ["/skill <nama>", "muat skill ke system prompt · /skill add <nama> buat baru"],
@@ -604,7 +628,7 @@ export function printLimits(agent: Agent, cfg: Config): void {
   body.push(
     "",
     theme.strong("3. Budget Session & Agent"),
-    `  ${msg.kv("level", `${theme.accent(agent.getModelLevel().toUpperCase())} ${theme.muted("(low = tanpa tool)")}`, 16)}`,
+    `  ${msg.kv("level", `${theme.accent(agent.getModelLevel().toUpperCase())} ${theme.muted("(low/medium/high)")}`, 16)}`,
     `  ${msg.kv("max iterations", `${theme.value(agent.getMaxIterations())} ${theme.muted("step/turn")}`, 16)}`
   );
 

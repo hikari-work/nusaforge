@@ -29,6 +29,11 @@ export interface RateLimitInfo {
   updatedAt: number;
 }
 
+export interface ProviderModel {
+  id: string;
+  contextWindow?: number;
+}
+
 export interface ChatResult {
   message: Message;
   usage?: TokenUsage;
@@ -198,6 +203,16 @@ export class LLMClient {
 
   /** Daftar model + context window dari GET /models; error kalau provider tidak mendukung */
   async listModels(): Promise<Map<string, number>> {
+    const models = await this.listAvailableModels();
+    const out = new Map<string, number>();
+    for (const m of models) {
+      if (m.contextWindow) out.set(m.id.toLowerCase(), m.contextWindow);
+    }
+    return out;
+  }
+
+  /** Daftar semua model dari GET /models (id asli + context window bila tersedia) */
+  async listAvailableModels(): Promise<ProviderModel[]> {
     const headers: Record<string, string> = {};
     if (this.apiKey && this.apiKey !== "local") {
       headers.Authorization = `Bearer ${this.apiKey}`;
@@ -207,12 +222,12 @@ export class LLMClient {
       signal: AbortSignal.timeout(10_000),
     });
     if (!res.ok) throw new Error(`models ${res.status}`);
-    return parseModelCatalog(await res.json());
+    return parseModelList(await res.json());
   }
 }
 
-/** Ambil id model dan context window dari bentuk respons /models yang berbeda-beda */
-export function parseModelCatalog(data: any): Map<string, number> {
+/** Ambil daftar model dari berbagai bentuk respons /models */
+export function parseModelList(data: any): ProviderModel[] {
   const list = Array.isArray(data?.data)
     ? data.data
     : Array.isArray(data?.models)
@@ -220,7 +235,8 @@ export function parseModelCatalog(data: any): Map<string, number> {
       : Array.isArray(data)
         ? data
         : [];
-  const out = new Map<string, number>();
+  const out: ProviderModel[] = [];
+  const seen = new Set<string>();
   for (const item of list) {
     if (!item || typeof item !== "object") continue;
     const id =
@@ -231,9 +247,18 @@ export function parseModelCatalog(data: any): Map<string, number> {
           : typeof item.model === "string"
             ? item.model
             : undefined;
-    if (!id) continue;
-    const window = contextWindowOf(item);
-    if (window) out.set(id.toLowerCase(), window);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push({ id, contextWindow: contextWindowOf(item) });
+  }
+  return out;
+}
+
+/** Ambil id model dan context window dari bentuk respons /models yang berbeda-beda */
+export function parseModelCatalog(data: any): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const m of parseModelList(data)) {
+    if (m.contextWindow) out.set(m.id.toLowerCase(), m.contextWindow);
   }
   return out;
 }

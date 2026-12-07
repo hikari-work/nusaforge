@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { listAgents } from "../src/agents";
 import { LLMClient } from "../src/client";
+import { Agent } from "../src/agent";
 
 type Handler = (req: Request, body: any) => Response | Promise<Response>;
 let handler: Handler = () => Response.json({ choices: [{ message: { role: "assistant", content: "ok" } }] });
@@ -11,6 +12,9 @@ let handler: Handler = () => Response.json({ choices: [{ message: { role: "assis
 const server = Bun.serve({
   port: 0,
   async fetch(req) {
+    if (req.method === "GET") {
+      return handler(req, null);
+    }
     const body = await req.json();
     return handler(req, body);
   },
@@ -98,5 +102,27 @@ describe("streaming & caching", () => {
     expect(second.usage?.promptTokens).toBe(0);
     expect(second.usage?.cachedTokens).toBe(50);
     expect(hits).toBe(2); // tidak hit server lagi
+  });
+
+  test("fetchAvailableModels mengambil semua model provider termasuk tanpa metadata context", async () => {
+    handler = () =>
+      Response.json({
+        data: [
+          { id: "deepseek-chat", context_length: 64000 },
+          { id: "custom-model" },
+        ],
+      });
+
+    const agent = new Agent({
+      apiKey: "test",
+      baseUrl,
+      model: "deepseek-chat",
+      modelLevel: "high",
+      maxIterations: 4,
+      allowShell: false,
+    });
+    const list = await agent.fetchAvailableModels();
+    expect(list.map((m) => m.id)).toEqual(["custom-model", "deepseek-chat"]);
+    expect(agent.getContextLimit()).toBe(64000);
   });
 });

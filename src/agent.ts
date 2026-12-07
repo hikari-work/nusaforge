@@ -1,5 +1,5 @@
 import chalk from "chalk";
-import { ChatResult, isContextOverflowError, LLMClient, Message, RateLimitInfo } from "./client";
+import { ChatResult, isContextOverflowError, LLMClient, Message, ProviderModel, RateLimitInfo } from "./client";
 import { Config } from "./config";
 import { discoverContextFiles, renderContextFiles } from "./context";
 import { McpManager, type McpServerConfig, type McpServerStatus } from "./mcp";
@@ -26,7 +26,11 @@ export interface ToolActivityStats {
   commandsRun: number;
 }
 
-export type ModelLevel = "low" | "high";
+export type ModelLevel = "low" | "medium" | "high";
+
+export function isModelLevel(v: string): v is ModelLevel {
+  return v === "low" || v === "medium" || v === "high";
+}
 
 export interface ContextStatus {
   usedTokens: number;
@@ -195,6 +199,17 @@ export class Agent {
   async initMcp(): Promise<McpServerStatus[]> {
     return await this.mcp.connectAll(process.cwd(), this.mcpConfig);
   }
+  /** Ambil daftar model dari provider (/models) sekaligus segarkan cache context window */
+  async fetchAvailableModels(): Promise<ProviderModel[]> {
+    const list = await this.client.listAvailableModels();
+    const cat = new Map(this.modelCatalog ?? []);
+    for (const m of list) {
+      if (m.contextWindow) cat.set(m.id.toLowerCase(), m.contextWindow);
+    }
+    if (cat.size > 0) this.modelCatalog = cat;
+    return list.sort((a, b) => a.id.localeCompare(b.id));
+  }
+
   /** Muat context window dari /models sekali; provider tanpa /models tetap pakai heuristik */
   async loadModelCatalog(): Promise<void> {
     if (this.catalogLoaded) return;
@@ -218,8 +233,12 @@ export class Agent {
   mcpToolCount(): number {
     return this.mcp.getTools().length;
   }
-  /** low = satu panggilan, tanpa tool; high = agent penuh (max iterasi dari config) */
-  getMaxIterations(): number { return this.level === "low" ? 1 : this.maxIterations; }
+  /** low = 1x tanpa tool; medium = iterasi ringkas; high = agent penuh */
+  getMaxIterations(): number {
+    if (this.level === "low") return 1;
+    if (this.level === "medium") return Math.min(this.maxIterations, Math.max(2, Math.ceil(this.maxIterations / 2)));
+    return this.maxIterations;
+  }
   setMaxIterations(n: number): void { this.maxIterations = Math.max(1, Math.floor(n)); }
   /** Urutan: override config, katalog /models, lalu heuristik nama model */
   getContextLimit(): number {

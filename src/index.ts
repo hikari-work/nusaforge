@@ -7,7 +7,7 @@ import { Writable } from "node:stream";
 import { dirname } from "node:path";
 import chalk from "chalk";
 
-import { Agent, type ModelLevel } from "./agent";
+import { Agent, isModelLevel, type ModelLevel } from "./agent";
 import { Config, loadConfig, configPath, configExists } from "./config";
 import {
   mcpConfigPath,
@@ -79,8 +79,8 @@ function parseArgs(argv: string[]): ParsedArgs {
           continue;
         case "--level": {
           const v = requireValue(argv, i++, a).toLowerCase();
-          if (v !== "low" && v !== "high") {
-            console.error(chalk.red("error: --level harus low atau high"));
+          if (!isModelLevel(v)) {
+            console.error(chalk.red("error: --level harus low, medium, atau high"));
             process.exit(1);
           }
           out.level = v;
@@ -159,7 +159,7 @@ ${chalk.bold("Commands:")}
 
 ${chalk.bold("Options:")}
   --model <name>         override model
-  --level <low|high>     low = jawab langsung tanpa tool, high = agent penuh
+  --level <low|medium|high>  low = tanpa tool, medium = seimbang, high = agent penuh
   --skill <name>         muat skill dari skills/<name>/SKILL.md (bisa diulang)
   --base-url <url>       override endpoint
   --system <text>        set system prompt
@@ -201,8 +201,8 @@ const SLASH_MENU: ui.SlashCommandItem[] = [
   { cmd: "/limit", args: "<jenis> <n>", desc: "atur limit: context, tokens, iter", hasArgs: true },
   { cmd: "/usage", args: "[reset]", desc: "detail pemakaian token & kecepatan", hasArgs: true },
   { cmd: "/compact", args: "[n]", desc: "ringkas history lama (simpan n turn)", hasArgs: true },
-  { cmd: "/model", args: "[name]", desc: "tampilkan atau ganti model aktif", hasArgs: true },
-  { cmd: "/level", args: "[low|high]", desc: "ubah level model (low/high)", hasArgs: true },
+  { cmd: "/model", args: "[name]", desc: "pilih model provider atau ganti langsung", hasArgs: true },
+  { cmd: "/level", args: "[low|medium|high]", desc: "pilih level model (low/medium/high)", hasArgs: true },
   { cmd: "/skills", desc: "daftar skill di skills/<nama>/SKILL.md" },
   { cmd: "/skill", args: "<nama>", desc: "muat atau buat skill baru", hasArgs: true },
   { cmd: "/agents", desc: "daftar definisi subagent & subagent sesi ini" },
@@ -355,6 +355,277 @@ function inputBox(text: string, cursor = text.length, hint?: string): InputBox {
   return { lines, cursorLine: 1 + (lineIdx - start), cursorCol: prefixW + 2 + colInLine };
 }
 
+/** Hook keypress sementara saat sticky picker (/model, /level) terbuka */
+let activePickerHandler: ((s: any, key?: readline.Key) => void) | undefined;
+
+interface StickyPickerOption<T> {
+  value: T;
+  label: string;
+  desc: string;
+}
+
+async function pickStickyOption<T>(
+  agent: Agent,
+  opts: {
+    title: string;
+    items: StickyPickerOption<T>[];
+    initialIndex?: number;
+    filterable?: boolean;
+    hint?: string;
+  }
+): Promise<T | undefined> {
+  if (!input.isTTY || !screen.isActive || opts.items.length === 0) return undefined;
+
+  return await new Promise<T | undefined>((resolve) => {
+    let query = "";
+    let idx = Math.max(0, Math.min(opts.initialIndex ?? 0, opts.items.length - 1));
+    const filterable = opts.filterable ?? false;
+
+    const filtered = () => {
+      if (!filterable || !query.trim()) return opts.items;
+      const q = query.trim().toLowerCase();
+      return opts.items.filter(
+        (it) => it.label.toLowerCase().includes(q) || it.desc.toLowerCase().includes(q)
+      );
+    };
+
+    const paint = () => {
+      const list = filtered();
+      if (idx >= list.length) idx = Math.max(0, list.length - 1);
+      const box = inputBox(query, query.length, opts.hint ?? (filterable ? "ketik untuk filter · ↑↓ pilih · Enter konfirmasi · Esc batal" : "↑↓ / ←→ pilih · Enter konfirmasi · Esc batal"));
+      const rows = process.stdout.rows ?? 24;
+      const maxPopupRows = Math.max(3, rows - box.lines.length - 5);
+      const popupLines =
+        list.length > 0
+          ? ui.renderPickerPopup(
+              opts.title,
+              filterable ? "↑↓ pilih · Enter · Esc" : "↑↓ pilih · Enter · Esc",
+              list.map((it) => ({ label: it.label, desc: it.desc })),
+              idx,
+              Math.min(8, maxPopupRows)
+            )
+          : ui.renderPickerPopup(opts.title, "Esc batal", [{ label: "(tidak cocok)", desc: "ubah kata kunci filter" }], 0, 1);
+
+      screen.paint(
+        [ui.makeStatusBar(agent), ...popupLines, ...box.lines],
+        1 + popupLines.length + box.cursorLine,
+        box.cursorCol
+      );
+    };
+
+    const prevOnLayout = screen.onLayout;
+    const finish = (val: T | undefined) => {
+      activePickerHandler = undefined;
+      screen.onLayout = prevOnLayout;
+      resolve(val);
+    };
+
+    screen.onLayout = paint;
+    activePickerHandler = (s, key) => {
+      const list = filtered();
+      if (key?.ctrl && key.name === "c") {
+        finish(undefined);
+        return;
+      }
+      if (key?.name === "escape") {
+        finish(undefined);
+        return;
+      }
+      if (key?.name === "return" || key?.name === "enter") {
+        finish(list[idx]?.value);
+        return;
+      }
+      if (key?.name === "up" || (!filterable && key?.name === "left")) {
+        if (list.length > 0) idx = (idx - 1 + list.length) % list.length;
+        paint();
+        return;
+      }
+      if (key?.name === "down" || (!filterable && key?.name === "right")) {
+        if (list.length > 0) idx = (idx + 1) % list.length;
+        paint();
+        return;
+      }
+      if (filterable) {
+        if (key?.name === "backspace") {
+          if (query.length > 0) {
+            query = query.slice(0, -1);
+            idx = 0;
+            paint();
+          }
+          return;
+        }
+        if (typeof s === "string" && s.length > 0 && !key?.ctrl && !key?.meta && !/[\r\n\x00-\x1f\x7f]/.test(s)) {
+          query += s;
+          idx = 0;
+          paint();
+          return;
+        }
+      }
+    };
+
+    paint();
+  });
+}
+
+async function openModelPicker(agent: Agent): Promise<void> {
+  const sp = ui.spinner("mengambil daftar model dari provider…");
+  try {
+    const models = await agent.fetchAvailableModels();
+    sp.stop();
+    if (models.length === 0) {
+      console.log(`model: ${theme.gold(agent.getModel())} ${chalk.dim("(provider tidak mengembalikan daftar /models)")}`);
+      return;
+    }
+    const cur = agent.getModel();
+    const curIdx = Math.max(0, models.findIndex((m) => m.id === cur));
+    const picked = await pickStickyOption(agent, {
+      title: "◆ Model",
+      items: models.map((m) => ({
+        value: m.id,
+        label: m.id === cur ? `${m.id} ✓` : m.id,
+        desc: m.contextWindow ? `ctx ${ui.fmtCompactNum(m.contextWindow)}` : "provider model",
+      })),
+      initialIndex: curIdx,
+      filterable: true,
+    });
+    if (picked) {
+      agent.setModel(picked);
+      console.log(`${chalk.green("✓")} model → ${theme.gold(picked)}`);
+    } else {
+      console.log(chalk.dim("pemilihan model dibatalkan"));
+    }
+  } catch (e: any) {
+    sp.stop();
+    console.log(`model: ${theme.gold(agent.getModel())} · level: ${theme.accent(agent.getModelLevel())}`);
+    console.log(chalk.dim(`(gagal mengambil /models: ${e.message}; pakai /model <nama>)`));
+  }
+}
+
+async function openLevelPicker(agent: Agent): Promise<void> {
+  const cur = agent.getModelLevel();
+  const options: StickyPickerOption<ModelLevel>[] = [
+    { value: "high", label: cur === "high" ? "high ✓" : "high", desc: "agent penuh + tool calling (sampai maxIterations)" },
+    { value: "medium", label: cur === "medium" ? "medium ✓" : "medium", desc: "agent seimbang + tool calling (iterasi ringkas, hemat token)" },
+    { value: "low", label: cur === "low" ? "low ✓" : "low", desc: "jawab langsung 1x tanpa tool calling (paling hemat token)" },
+  ];
+  const initialIndex = cur === "high" ? 0 : cur === "medium" ? 1 : 2;
+  const picked = await pickStickyOption(agent, {
+    title: "◆ Level Model",
+    items: options,
+    initialIndex,
+    filterable: false,
+  });
+  if (picked) {
+    agent.setModelLevel(picked);
+    console.log(`${chalk.green("✓")} level → ${theme.accent(picked)}`);
+  } else {
+    console.log(chalk.dim("pengaturan level dibatalkan"));
+  }
+}
+
+async function showStickyOutput(agent: Agent, rawLines: string[]): Promise<void> {
+  const lines = rawLines.flatMap((l) => l.split(/\r?\n/));
+  if (!input.isTTY || !screen.isActive || lines.length === 0) return;
+
+  await new Promise<void>((resolve) => {
+    let offset = 0;
+
+    const paint = () => {
+      const box = inputBox("", 0, "↑↓ scroll · Enter / Esc tutup (hapus dari layar)");
+      const rows = process.stdout.rows ?? 24;
+      const maxRows = Math.max(4, rows - box.lines.length - 4);
+      const maxOffset = Math.max(0, lines.length - maxRows);
+      if (offset > maxOffset) offset = maxOffset;
+      const slice = lines.slice(offset, offset + maxRows);
+      const scrollTag = lines.length > maxRows ? ` (${offset + 1}-${offset + slice.length}/${lines.length})` : "";
+      const footer = chalk.dim(`  ▲▼ scroll${scrollTag} · Enter/Esc tutup`);
+      const panel = lines.length > maxRows ? [...slice, footer] : slice;
+
+      screen.paint(
+        [ui.makeStatusBar(agent), ...panel, ...box.lines],
+        1 + panel.length + box.cursorLine,
+        box.cursorCol
+      );
+    };
+
+    const prevOnLayout = screen.onLayout;
+    const finish = () => {
+      activePickerHandler = undefined;
+      screen.onLayout = prevOnLayout;
+      resolve();
+    };
+
+    screen.onLayout = paint;
+    activePickerHandler = (_s, key) => {
+      const box = inputBox("", 0, "");
+      const maxRows = Math.max(4, (process.stdout.rows ?? 24) - box.lines.length - 4);
+      const maxOffset = Math.max(0, lines.length - maxRows);
+      if (key?.name === "up") {
+        if (offset > 0) {
+          offset--;
+          paint();
+        }
+        return;
+      }
+      if (key?.name === "down") {
+        if (offset < maxOffset) {
+          offset++;
+          paint();
+        }
+        return;
+      }
+      if (key?.name === "pageup") {
+        offset = Math.max(0, offset - maxRows);
+        paint();
+        return;
+      }
+      if (key?.name === "pagedown") {
+        offset = Math.min(maxOffset, offset + maxRows);
+        paint();
+        return;
+      }
+      finish();
+    };
+
+    paint();
+  });
+}
+
+const TRANSIENT_SLASH = new Set([
+  "/help",
+  "/?",
+  "/status",
+  "/limits",
+  "/usage",
+  "/agents",
+  "/skills",
+  "/tools",
+  "/mcp",
+  "/history",
+]);
+
+async function runSlashInChat(line: string, agent: Agent, cfg: Config): Promise<SlashResult> {
+  const cmd = line.trim().split(/\s+/)[0]?.toLowerCase() ?? "";
+  if (!screen.isActive || !TRANSIENT_SLASH.has(cmd)) {
+    return await handleSlash(line, agent, cfg);
+  }
+  const captured: string[] = [];
+  const origLog = console.log;
+  console.log = (...args: unknown[]) => {
+    captured.push(args.map((a) => String(a)).join(" "));
+  };
+  let result: SlashResult;
+  try {
+    result = await handleSlash(line, agent, cfg);
+  } finally {
+    console.log = origLog;
+  }
+  if (captured.length > 0 && result === "continue") {
+    await showStickyOutput(agent, captured);
+  }
+  return result;
+}
+
 function drawInput(
   agent: Agent,
   text: string,
@@ -452,6 +723,10 @@ async function chatLoop(agent: Agent, cfg: Config, pendingPrompt?: string | null
   if (origTtyWrite) {
     (rl as any)._ttyWriteOrig = origTtyWrite;
     (rl as any)._ttyWrite = (s: any, key: readline.Key) => {
+      if (activePickerHandler) {
+        activePickerHandler(s, key);
+        return;
+      }
       const popup = currentPopup();
       if (popup && key) {
         if (key.name === "up") {
@@ -480,6 +755,15 @@ async function chatLoop(agent: Agent, cfg: Config, pendingPrompt?: string | null
         }
         if (key.name === "return" || key.name === "enter") {
           const picked = popup.items[popupIndex];
+          if (picked && (picked.cmd === "/model" || picked.cmd === "/level")) {
+            replaceLine("");
+            popupDismissed = false;
+            popupIndex = 0;
+            void (picked.cmd === "/model" ? openModelPicker(agent) : openLevelPicker(agent)).then(() => {
+              redraw();
+            });
+            return;
+          }
           if (picked && rl.line.trim().toLowerCase() !== picked.cmd) {
             replaceLine(picked.cmd);
           }
@@ -528,14 +812,14 @@ async function chatLoop(agent: Agent, cfg: Config, pendingPrompt?: string | null
       popupIndex = 0;
       lastQuery = "";
       if (line) {
-        console.log(userBox(line));
         if (line.startsWith("/")) {
-          const result = await handleSlash(line, agent, cfg);
+          const result = await runSlashInChat(line, agent, cfg);
           if (result === "exit" || result === "restart") {
             screen.leave();
             return result;
           }
         } else {
+          console.log(userBox(line));
           await runTurn(agent, line);
         }
       }
@@ -658,11 +942,19 @@ async function handleSlash(line: string, agent: Agent, cfg: Config): Promise<Sla
 
     case "/model":
       if (!arg) {
-        console.log(`model: ${theme.gold(agent.getModel())} · level: ${theme.accent(agent.getModelLevel())}`);
-      } else if (arg === "low" || arg === "high") {
+        if (input.isTTY && screen.isActive) {
+          await openModelPicker(agent);
+        } else {
+          console.log(`model: ${theme.gold(agent.getModel())} · level: ${theme.accent(agent.getModelLevel())}`);
+        }
+      } else if (isModelLevel(arg)) {
         agent.setModelLevel(arg);
         console.log(`level → ${theme.accent(arg)}`);
-      } else if (arg.startsWith("low ") || arg.startsWith("high ")) {
+      } else if (
+        arg.startsWith("low ") ||
+        arg.startsWith("medium ") ||
+        arg.startsWith("high ")
+      ) {
         const [lvl, ...rest] = arg.split(/\s+/);
         agent.setModelLevel(lvl as ModelLevel);
         agent.setModel(rest.join(" "));
@@ -675,12 +967,16 @@ async function handleSlash(line: string, agent: Agent, cfg: Config): Promise<Sla
 
     case "/level":
       if (!arg) {
-        console.log(`level: ${theme.accent(agent.getModelLevel())} ${chalk.dim("(low|high)")}`);
-      } else if (arg === "low" || arg === "high") {
+        if (input.isTTY && screen.isActive) {
+          await openLevelPicker(agent);
+        } else {
+          console.log(`level: ${theme.accent(agent.getModelLevel())} ${chalk.dim("(low|medium|high)")}`);
+        }
+      } else if (isModelLevel(arg)) {
         agent.setModelLevel(arg);
         console.log(`${chalk.green("✓")} level → ${theme.accent(arg)}`);
       } else {
-        console.log(chalk.yellow("pakai: /level low|high"));
+        console.log(chalk.yellow("pakai: /level low|medium|high"));
       }
       return "continue";
 
