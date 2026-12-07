@@ -429,9 +429,10 @@ export function formatUsageLine(agent: Agent): string {
   const pieces: string[] = [];
 
   if (last.hasTokenData) {
+    const cacheNote = last.cachedTokens > 0 ? ` ${theme.muted(`(${fmtCompactNum(last.cachedTokens)} cached)`)}` : "";
     pieces.push(
       `${theme.gold("⚡")} ` +
-        `${theme.value(fmtNum(last.promptTokens))} ${theme.muted("in")} · ` +
+        `${theme.value(fmtNum(last.promptTokens))} ${theme.muted("in")}${cacheNote} · ` +
         `${theme.ok(fmtNum(last.completionTokens))} ${theme.muted("out")} · ` +
         `${theme.strong(fmtNum(last.totalTokens))} ${theme.muted("tok")} · ` +
         `${theme.muted(dur)}`
@@ -468,15 +469,23 @@ export function formatUsageLine(agent: Agent): string {
   return "  " + pieces.join(`  ${theme.muted("│")}  `);
 }
 
-export function printResponse(agent: Agent, out: string): void {
+export function printResponseHeader(agent: Agent): void {
   console.log();
   console.log(hr(`${theme.title("◆ Response")} ${theme.muted(`· ${agent.getModel()}`)}`));
   console.log();
-  console.log(formatMarkdown(out));
+}
+
+export function printResponseFooter(agent: Agent): void {
   console.log();
   console.log(hr());
   console.log(formatUsageLine(agent));
   console.log();
+}
+
+export function printResponse(agent: Agent, out: string): void {
+  printResponseHeader(agent);
+  console.log(formatMarkdown(out));
+  printResponseFooter(agent);
 }
 
 export function printHelp(): void {

@@ -262,12 +262,31 @@ function suggestSlash(cmd: string): string | undefined {
 
 async function runTurn(agent: Agent, text: string): Promise<void> {
   const sp = ui.spinner("thinking…");
+  let started = false;
   try {
-    const out = await agent.run(text, (logLine) => sp.log(logLine));
+    const out = await agent.run(
+      text,
+      (logLine) => sp.log(logLine),
+      undefined,
+      (chunk) => {
+        if (!started) {
+          started = true;
+          sp.stop();
+          ui.printResponseHeader(agent);
+        }
+        process.stdout.write(chunk);
+      }
+    );
     sp.stop();
-    ui.printResponse(agent, out);
+    if (started) {
+      console.log();
+      ui.printResponseFooter(agent);
+    } else {
+      ui.printResponse(agent, out);
+    }
   } catch (e: any) {
     sp.stop();
+    if (started) console.log();
     console.error(`\n${chalk.red("✗ error:")} ${e.message}\n`);
   }
 }
@@ -1019,14 +1038,31 @@ async function main(): Promise<void> {
       process.exit(1);
     }
     const sp = ui.spinner("thinking…");
+    let started = false;
     try {
-      const out = await agent.run(args.prompt.join(" "), (logLine) => sp.log(logLine));
+      const out = await agent.run(
+        args.prompt.join(" "),
+        (logLine) => sp.log(logLine),
+        undefined,
+        (chunk) => {
+          if (!started) {
+            started = true;
+            sp.stop();
+          }
+          process.stdout.write(chunk);
+        }
+      );
       sp.stop();
-      console.log(process.stdout.isTTY ? ui.formatMarkdown(out) : out);
+      if (started) {
+        console.log();
+      } else {
+        console.log(process.stdout.isTTY ? ui.formatMarkdown(out) : out);
+      }
       console.error(ui.formatUsageLine(agent));
       await agent.closeMcp();
     } catch (e: any) {
       sp.stop();
+      if (started) console.log();
       console.error(chalk.red("error:"), e.message);
       await agent.closeMcp();
       process.exit(1);

@@ -38,6 +38,8 @@ export interface ChatResult {
 export class LLMClient {
   private baseUrl: string;
   private apiKey: string;
+  private promptCacheEnabled = true;
+  private responseCache = new Map<string, { result: ChatResult; expiresAt: number }>();
 
   constructor(baseUrl: string, apiKey: string) {
     this.baseUrl = baseUrl.replace(/\/$/, "");
@@ -53,14 +55,60 @@ export class LLMClient {
     model: string,
     messages: Message[],
     tools?: unknown[],
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    onDelta?: (chunk: string) => void
   ): Promise<ChatResult> {
-    const body: Record<string, unknown> = { model, messages };
-    if (tools && tools.length > 0) {
-      body.tools = tools;
-      body.tool_choice = "auto";
+    const cacheKey = JSON.stringify({ model, messages, tools: tools ?? [] });
+    const cached = this.getCachedResponse(cacheKey);
+    if (cached) {
+      if (onDelta && cached.message.content) onDelta(cached.message.content);
+      return cached;
     }
 
+    const res = await this.sendChatRequest(model, messages, tools, signal, Boolean(onDelta));
+    const rateLimit = parseRateLimit(res.headers);
+    const contentType = res.headers.get("content-type") ?? "";
+
+    let result: ChatResult;
+    if (onDelta && contentType.includes("text/event-stream") && res.body) {
+      result = await parseSseStream(res.body, onDelta, rateLimit);
+    } else {
+      let data: any;
+      try {
+        data = await res.json();
+      } catch {
+        throw new Error("invalid JSON response from LLM");
+      }
+
+      if (data?.error) {
+        throw new Error(`LLM error: ${data.error.message ?? JSON.stringify(data.error)}`);
+      }
+
+      const msg = data?.choices?.[0]?.message;
+      if (!msg) throw new Error("empty choices from LLM");
+
+      const out: Message = {
+        role: msg.role ?? "assistant",
+        content: msg.content ?? null,
+      };
+      if (Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0) {
+        out.tool_calls = msg.tool_calls;
+      }
+      if (onDelta && out.content) onDelta(out.content);
+      result = { message: out, usage: parseUsage(data?.usage), rateLimit };
+    }
+
+    this.setCachedResponse(cacheKey, result);
+    return result;
+  }
+
+  private async sendChatRequest(
+    model: string,
+    messages: Message[],
+    tools: unknown[] | undefined,
+    signal: AbortSignal | undefined,
+    stream: boolean
+  ): Promise<Response> {
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
     };
@@ -68,14 +116,41 @@ export class LLMClient {
       headers.Authorization = `Bearer ${this.apiKey}`;
     }
 
-    const res = await fetch(`${this.baseUrl}/chat/completions`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(body),
-      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(120_000)]) : AbortSignal.timeout(120_000),
-    });
+    const doFetch = async (usePromptCache: boolean): Promise<Response> => {
+      const payloadMessages =
+        usePromptCache && shouldUseCacheControl(this.baseUrl, model)
+          ? withPromptCache(messages)
+          : messages;
+      const body: Record<string, unknown> = { model, messages: payloadMessages };
+      if (tools && tools.length > 0) {
+        body.tools = tools;
+        body.tool_choice = "auto";
+      }
+      if (stream) {
+        body.stream = true;
+        body.stream_options = { include_usage: true };
+      }
+      return await fetch(`${this.baseUrl}/chat/completions`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(120_000)]) : AbortSignal.timeout(120_000),
+      });
+    };
 
-    const rateLimit = parseRateLimit(res.headers);
+    let res = await doFetch(this.promptCacheEnabled);
+    // Fallback otomatis bila provider menolak array content / cache_control pada system message
+    if (!res.ok && this.promptCacheEnabled && (res.status === 400 || res.status === 422)) {
+      const text = await res.text();
+      if (/cache_control|content|string|invalid|schema/i.test(text)) {
+        this.promptCacheEnabled = false;
+        res = await doFetch(false);
+      } else {
+        const retry = res.headers.get("retry-after");
+        const retryNote = retry ? ` (retry-after: ${retry}s)` : "";
+        throw new Error(`LLM ${res.status}${retryNote}: ${text.slice(0, 500)}`);
+      }
+    }
 
     if (!res.ok) {
       const text = await res.text();
@@ -83,31 +158,42 @@ export class LLMClient {
       const retryNote = retry ? ` (retry-after: ${retry}s)` : "";
       throw new Error(`LLM ${res.status}${retryNote}: ${text.slice(0, 500)}`);
     }
+    return res;
+  }
 
-    let data: any;
-    try {
-      data = await res.json();
-    } catch {
-      throw new Error("invalid JSON response from LLM");
+  private getCachedResponse(key: string): ChatResult | undefined {
+    const hit = this.responseCache.get(key);
+    if (!hit) return undefined;
+    if (hit.expiresAt <= Date.now()) {
+      this.responseCache.delete(key);
+      return undefined;
     }
-
-    if (data?.error) {
-      throw new Error(`LLM error: ${data.error.message ?? JSON.stringify(data.error)}`);
-    }
-
-    const msg = data?.choices?.[0]?.message;
-    if (!msg) throw new Error("empty choices from LLM");
-
-    const out: Message = {
-      role: msg.role ?? "assistant",
-      content: msg.content ?? null,
+    const u = hit.result.usage;
+    return {
+      message: {
+        ...hit.result.message,
+        ...(hit.result.message.tool_calls
+          ? { tool_calls: hit.result.message.tool_calls.map((tc) => ({ ...tc, function: { ...tc.function } })) }
+          : {}),
+      },
+      usage: u
+        ? {
+            promptTokens: 0,
+            completionTokens: 0,
+            totalTokens: 0,
+            cachedTokens: u.promptTokens || u.cachedTokens || 0,
+          }
+        : undefined,
+      rateLimit: hit.result.rateLimit,
     };
-    if (Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0) {
-      out.tool_calls = msg.tool_calls;
-    }
+  }
 
-    const usage = parseUsage(data?.usage);
-    return { message: out, usage, rateLimit };
+  private setCachedResponse(key: string, result: ChatResult): void {
+    if (this.responseCache.size >= 50) {
+      const oldest = this.responseCache.keys().next().value;
+      if (oldest !== undefined) this.responseCache.delete(oldest);
+    }
+    this.responseCache.set(key, { result, expiresAt: Date.now() + 5 * 60_000 });
   }
 
   /** Daftar model + context window dari GET /models; error kalau provider tidak mendukung */
@@ -291,4 +377,99 @@ function parseUsage(raw: any): TokenUsage | undefined {
 
 function toNum(v: unknown): number | undefined {
   return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined;
+}
+
+/** Provider/model yang mendukung blok cache_control pada system prompt */
+function shouldUseCacheControl(baseUrl: string, model: string): boolean {
+  const u = baseUrl.toLowerCase();
+  const m = model.toLowerCase();
+  return u.includes("anthropic") || (u.includes("openrouter") && m.includes("claude"));
+}
+
+/** Tandai system prompt dengan cache_control ephemeral agar provider menghemat token prefix */
+function withPromptCache(messages: Message[]): unknown[] {
+  return messages.map((m, idx) => {
+    if (idx === 0 && m.role === "system" && typeof m.content === "string" && m.content.length > 0) {
+      return {
+        role: "system",
+        content: [{ type: "text", text: m.content, cache_control: { type: "ephemeral" } }],
+      };
+    }
+    return m;
+  });
+}
+
+async function parseSseStream(
+  body: ReadableStream<Uint8Array>,
+  onDelta: (chunk: string) => void,
+  rateLimit?: RateLimitInfo
+): Promise<ChatResult> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  let role: Message["role"] = "assistant";
+  let content = "";
+  let usage: TokenUsage | undefined;
+  const toolCalls = new Map<number, ToolCall>();
+
+  const processLine = (line: string) => {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("data:")) return;
+    const payload = trimmed.slice(5).trim();
+    if (!payload || payload === "[DONE]") return;
+
+    let data: any;
+    try {
+      data = JSON.parse(payload);
+    } catch {
+      return;
+    }
+    if (data?.error) {
+      throw new Error(`LLM error: ${data.error.message ?? JSON.stringify(data.error)}`);
+    }
+    if (data?.usage) {
+      usage = parseUsage(data.usage) ?? usage;
+    }
+    const delta = data?.choices?.[0]?.delta;
+    if (!delta) return;
+    if (delta.role) role = delta.role;
+    if (typeof delta.content === "string" && delta.content.length > 0) {
+      content += delta.content;
+      onDelta(delta.content);
+    }
+    if (Array.isArray(delta.tool_calls)) {
+      for (const tc of delta.tool_calls) {
+        const idx = typeof tc.index === "number" ? tc.index : 0;
+        const cur = toolCalls.get(idx) ?? {
+          id: tc.id ?? `call_${idx}`,
+          type: "function",
+          function: { name: "", arguments: "" },
+        };
+        if (tc.id) cur.id = tc.id;
+        if (tc.function?.name) cur.function.name += tc.function.name;
+        if (tc.function?.arguments) cur.function.arguments += tc.function.arguments;
+        toolCalls.set(idx, cur);
+      }
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    let nl: number;
+    while ((nl = buf.indexOf("\n")) !== -1) {
+      processLine(buf.slice(0, nl));
+      buf = buf.slice(nl + 1);
+    }
+  }
+  if (buf.trim()) processLine(buf);
+
+  const out: Message = { role, content: content || null };
+  if (toolCalls.size > 0) {
+    out.tool_calls = [...toolCalls.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([, tc]) => tc);
+  }
+  return { message: out, usage, rateLimit };
 }

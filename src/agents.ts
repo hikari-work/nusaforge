@@ -14,9 +14,11 @@ export interface AgentDefinition {
   file: string;
 }
 
-/** Folder definisi agent: .nusa-forge/agents di workspace, lalu agents/ */
+/** Folder definisi agent: .nusa-forge/agents dan agents/ di workspace, lalu bawaan package */
 export function agentDirs(cwd: string): string[] {
-  return [join(cwd, ".nusa-forge", "agents"), join(cwd, "agents")];
+  const builtin = resolve(import.meta.dir, "..", "agents");
+  const dirs = [join(cwd, ".nusa-forge", "agents"), join(cwd, "agents"), builtin];
+  return [...new Set(dirs.map((d) => resolve(d)))];
 }
 
 function parseDoc(text: string): { meta: Record<string, string>; body: string } {

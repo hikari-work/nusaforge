@@ -1,6 +1,6 @@
 {
   "name": "nusaforge",
-  "version": "2.2.4",
+  "version": "2.2.5",
   "description": "AI coding agent CLI, Nusantara style",
   "license": "MIT",
   "author": "lordwanz",
@@ -18,7 +18,8 @@
     "nusa-forge": "src/index.ts"
   },
   "files": [
-    "src"
+    "src",
+    "agents"
   ],
   "engines": {
     "bun": ">=1.1.0"

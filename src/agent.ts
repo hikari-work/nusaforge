@@ -361,10 +361,14 @@ export class Agent {
   }
 
   /** Kirim request; kalau provider menolak karena context, pangkas lalu coba lagi */
-  private async chatWithOverflowRetry(schema: unknown[], signal?: AbortSignal): Promise<ChatResult> {
+  private async chatWithOverflowRetry(
+    schema: unknown[],
+    signal?: AbortSignal,
+    onDelta?: (chunk: string) => void
+  ): Promise<ChatResult> {
     for (let attempt = 0; ; attempt++) {
       try {
-        return await this.client.chatWithUsage(this.model, this.requestMessages(), schema, signal);
+        return await this.client.chatWithUsage(this.model, this.requestMessages(), schema, signal, onDelta);
       } catch (e) {
         if (attempt >= 3 || !isContextOverflowError(e) || !this.shrinkContext()) throw e;
         console.error(
@@ -377,7 +381,8 @@ export class Agent {
   async run(
     userInput: string,
     onToolCall?: (line: string) => void,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    onDelta?: (chunk: string) => void
   ): Promise<string> {
     const savedLen = this.messages.length;
     this.messages.push({ role: "user", content: userInput });
@@ -390,7 +395,7 @@ export class Agent {
       for (let i = 0; i < maxIter; i++) {
         if (signal?.aborted) throw new Error("aborted");
         this.drainInbox();
-        const { message: reply, usage, rateLimit } = await this.chatWithOverflowRetry(schema, signal);
+        const { message: reply, usage, rateLimit } = await this.chatWithOverflowRetry(schema, signal, onDelta);
         if (rateLimit) this.lastRateLimit = rateLimit;
         turn.requests += 1;
         if (usage) {
