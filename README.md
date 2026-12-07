@@ -408,7 +408,7 @@ Dengan antarmuka popup, pengguna dapat melihat daftar command langsung dari term
 - Memberikan pengalaman penggunaan terminal yang lebih intuitif.
 - Mempercepat navigasi fitur NusaForge.
 
-Detail navigasi keyboard, pencarian, dan autocomplete mengikuti implementasi versi yang digunakan.
+Detail navigasi keyboard: popup menampilkan maksimal 8 perintah sekaligus; gunakan `↑` / `↓` untuk scroll atau ketik huruf untuk memfilter (misal `/ag` untuk `/agents`), `Tab` untuk mengisi, `Enter` untuk menjalankan, dan `Esc` untuk menutup.
 
 ## Tool
 
@@ -428,6 +428,7 @@ Detail navigasi keyboard, pencarian, dan autocomplete mengikuti implementasi ver
 bun install
 bun run dev        # jalankan dari source
 bun run typecheck  # cek tipe
+bun test           # jalankan unit test
 bun run build      # binary standalone
 ```
 
@@ -435,19 +436,23 @@ Struktur:
 
 ```text
 src/
-  index.ts    entry point, CLI, REPL, slash command
-  agent.ts    agent loop, level, skill, usage
-  client.ts   HTTP client provider OpenAI-compatible
-  tools.ts    implementasi tool
-  mcp.ts      koneksi dan integrasi MCP
-  ui.ts       sticky screen, panel, status bar, formatting
-  theme.ts    palet warna dan token styling
-  config.ts   load/save config
-  setup.ts    wizard
-  skills.ts   discovery dan pembuatan skill
+  index.ts         entry point, CLI, REPL, slash command
+  agent.ts         agent loop, level, skill, usage
+  agents.ts        discovery & parser definisi subagent (.md)
+  orchestrator.ts  orkestrasi subagent (task, send, cancel, list)
+  client.ts        HTTP client provider OpenAI-compatible
+  tools.ts         implementasi tool & bridge subagent
+  mcp.ts           koneksi dan integrasi MCP
+  context.ts       discovery AGENTS.md/CLAUDE.md & estimasi context
+  ui.ts            sticky screen, panel, status bar, formatting
+  theme.ts         palet warna dan token styling
+  config.ts        load/save config
+  setup.ts         wizard
+  skills.ts        discovery dan pembuatan skill
+  update.ts        cek & pasang update dari npm
 ```
 
-Kontribusi: fork repo, buat branch, jalankan `bun run typecheck`, lalu buka pull request.
+Kontribusi: fork repo, buat branch, jalankan `bun run typecheck` dan `bun test`, lalu buka pull request.
 
 ## Kontributor
 
